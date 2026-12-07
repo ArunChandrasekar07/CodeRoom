@@ -1,0 +1,30 @@
+# Render Blueprint: New > Blueprint > pick this repo. Render asks for the values marked sync:false.
+services:
+  - type: web
+    name: coderoom-sync
+    runtime: node
+    plan: free
+    rootDir: server
+    buildCommand: npm install --omit=dev --no-audit --no-fund
+    startCommand: node index.mjs
+    healthCheckPath: /healthz
+    envVars:
+      - key: NODE_VERSION
+        value: 22
+      - key: TRUST_PROXY
+        value: "1"
+      - key: SUPABASE_URL
+        sync: false
+      - key: SUPABASE_SERVICE_KEY
+        sync: false
+
+  - type: web
+    name: coderoom-runner
+    runtime: docker
+    plan: free
+    dockerfilePath: ./runner/Dockerfile.render
+    dockerContext: ./runner
+    healthCheckPath: /healthz
+    envVars:
+      - key: RUNNER_SECRET
+        sync: false

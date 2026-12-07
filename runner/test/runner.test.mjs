@@ -10,6 +10,7 @@ const baseConfig = {
   allowNoAuth: false,
   backend: "local",
   useUnshare: process.env.TEST_NO_UNSHARE !== "1",
+  sandboxUid: null,
   dockerImage: "coderoom-runner",
   concurrency: 4,
   maxPending: 20,
@@ -192,4 +193,72 @@ test("healthz reports backend and isolation", async () => {
 
 test("refuses to start without a secret unless explicitly allowed", () => {
   assert.throws(() => createRunnerServer({ ...baseConfig, secret: "", allowNoAuth: false }), /RUNNER_SECRET/);
+});
+
+// --- root runner + unprivileged sandbox uid (the mode used on hosts without namespaces, e.g. Render)
+const rootMode = process.getuid?.() === 0;
+test("sandbox uid: code runs unprivileged and cannot read the runner's environment", { skip: rootMode ? false : "needs root" }, async () => {
+  process.env.RUNNER_SECRET_PROBE = "leak-me-" + SECRET;
+  const { s, url } = await start({ useUnshare: false, sandboxUid: 65534 });
+  try {
+    const code = `import os
+print("uid", os.getuid())
+try:
+    print(open(f"/proc/{os.getppid()}/environ", "rb").read()[:20])
+except OSError as e:
+    print("DENIED", type(e).__name__)
+try:
+    pid = int(open("/proc/self/status").read().split("PPid:")[1].split()[0])
+    print(open(f"/proc/{pid}/environ").read().find("leak-me"))
+except OSError as e:
+    print("DENIED2", type(e).__name__)`;
+    const out = await run("python", code, [""], url);
+    const o = out.results[0].stdout;
+    assert.match(o, /uid 65534/);
+    assert.match(o, /DENIED /);
+    assert.ok(!o.includes("leak-me"));
+  } finally {
+    s.close();
+    delete process.env.RUNNER_SECRET_PROBE;
+  }
+});
+
+test("sandbox uid: all five languages still compile and run", { skip: rootMode ? false : "needs root" }, async () => {
+  const { s, url } = await start({ useUnshare: false, sandboxUid: 65534 });
+  try {
+    for (const [lang, code] of Object.entries(HELLO)) {
+      const out = await run(lang, code, ["x"], url);
+      if (out.compile) assert.equal(out.compile.ok, true, `${lang}: ${out.compile.stderr}`);
+      assert.equal(out.results[0].stdout.trim(), "hello x", lang);
+    }
+  } finally {
+    s.close();
+  }
+});
+
+test("sandbox uid: process cap is enforced (uid is non-root)", { skip: rootMode ? false : "needs root" }, async () => {
+  const { s, url } = await start({ useUnshare: false, sandboxUid: 65534 });
+  try {
+    const code = `import os, time
+kids = []
+failed = False
+for _ in range(600):
+    try:
+        pid = os.fork()
+    except OSError:
+        failed = True
+        break
+    if pid == 0:
+        time.sleep(1.2)
+        os._exit(0)
+    kids.append(pid)
+print("fork_failed", failed)
+for p in kids:
+    try: os.kill(p, 9)
+    except OSError: pass`;
+    const out = await run("python", code, [""], url);
+    assert.match(out.results[0].stdout, /fork_failed True/, out.results[0].stdout + out.results[0].stderr);
+  } finally {
+    s.close();
+  }
 });

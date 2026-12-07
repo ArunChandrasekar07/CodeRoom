@@ -4,6 +4,7 @@ import http from "node:http";
 import { createRequire } from "node:module";
 import { WebSocketServer } from "ws";
 import { createStore, ROOM_NAME_RE } from "./persistence.mjs";
+import { createSupabaseStore } from "./supabase-store.mjs";
 
 const require = createRequire(import.meta.url);
 const { setupWSConnection, setPersistence } = require("y-websocket/bin/utils");
@@ -13,7 +14,7 @@ const num = (name, fallback) => {
   return Number.isFinite(v) && v > 0 ? v : fallback;
 };
 
-const PORT = num("SYNC_PORT", 1234);
+const PORT = num("SYNC_PORT", num("PORT", 1234));
 const HOST = process.env.SYNC_HOST || "0.0.0.0";
 const DATA_DIR = process.env.DATA_DIR || "./data";
 const ALLOWED_ORIGINS = (process.env.ALLOWED_ORIGINS || "").split(",").map((s) => s.trim()).filter(Boolean);
@@ -22,11 +23,17 @@ const TRUST_PROXY = process.env.TRUST_PROXY === "1";
 const MAX_CONN_PER_IP = num("MAX_CONN_PER_IP", 30);
 const RETENTION_DAYS = num("RETENTION_DAYS", 30);
 
-const store = createStore({
-  dir: DATA_DIR,
-  maxRoomBytes: num("MAX_ROOM_MB", 25) * 1024 * 1024,
-  maxTotalBytes: num("MAX_TOTAL_MB", 2048) * 1024 * 1024,
-});
+// Recordings go to Supabase when configured (works on ephemeral-disk hosts), otherwise to files in DATA_DIR.
+const SUPABASE_URL = process.env.SUPABASE_URL;
+const SUPABASE_KEY = process.env.SUPABASE_SERVICE_KEY || process.env.SUPABASE_SERVICE_ROLE_KEY;
+if (!!SUPABASE_URL !== !!SUPABASE_KEY) {
+  console.error("[coderoom-sync] FATAL: set both SUPABASE_URL and SUPABASE_SERVICE_KEY, or neither.");
+  process.exit(1);
+}
+const maxRoomBytes = num("MAX_ROOM_MB", 25) * 1024 * 1024;
+const store = SUPABASE_URL
+  ? createSupabaseStore({ url: SUPABASE_URL, key: SUPABASE_KEY, maxRoomBytes })
+  : createStore({ dir: DATA_DIR, maxRoomBytes, maxTotalBytes: num("MAX_TOTAL_MB", 2048) * 1024 * 1024 });
 setPersistence({ bindState: (name, doc) => store.bindState(name, doc), writeState: (name) => store.writeState(name) });
 
 const ipOf = (req) => {
@@ -55,7 +62,7 @@ const send = (res, status, body, headers = {}) => {
   res.end(data);
 };
 
-const server = http.createServer((req, res) => {
+const server = http.createServer(async (req, res) => {
   const url = new URL(req.url || "/", "http://x");
 
   if (url.pathname === "/healthz") {
@@ -69,7 +76,7 @@ const server = http.createServer((req, res) => {
     if (req.method !== "GET") return send(res, 405, { error: "method not allowed" }, cors);
     if (!replayAllowed(ipOf(req))) return send(res, 429, { error: "too many requests" }, { ...cors, "retry-after": "30" });
     try {
-      const { updates, truncated } = store.read(`coderoom-${m[1]}`);
+      const { updates, truncated } = await store.read(`coderoom-${m[1]}`);
       if (updates.length === 0) return send(res, 404, { error: "no recording for this room" }, cors);
       return send(res, 200, { room: m[1], updates, truncated }, cors);
     } catch (err) {
@@ -85,7 +92,7 @@ const server = http.createServer((req, res) => {
 const wss = new WebSocketServer({ noServer: true, maxPayload: 2 * 1024 * 1024 });
 const connsByIp = new Map();
 
-server.on("upgrade", (req, socket, head) => {
+server.on("upgrade", async (req, socket, head) => {
   const reject = (code, text) => {
     socket.write(`HTTP/1.1 ${code} ${text}\r\nConnection: close\r\n\r\n`);
     socket.destroy();
@@ -95,6 +102,14 @@ server.on("upgrade", (req, socket, head) => {
   if (ALLOWED_ORIGINS.length && !ALLOWED_ORIGINS.includes(req.headers.origin || "")) return reject(403, "Forbidden");
   const ip = ipOf(req);
   if ((connsByIp.get(ip) || 0) >= MAX_CONN_PER_IP) return reject(429, "Too Many Requests");
+
+  try {
+    await store.preload?.(docName); // load history before the doc exists, so clients never see (or re-seed) an empty room
+  } catch (err) {
+    console.error("[sync] could not load room history:", err.message);
+    return reject(503, "Service Unavailable");
+  }
+  if (socket.destroyed) return;
 
   wss.handleUpgrade(req, socket, head, (conn) => {
     connsByIp.set(ip, (connsByIp.get(ip) || 0) + 1);
@@ -108,21 +123,29 @@ server.on("upgrade", (req, socket, head) => {
 });
 
 server.listen(PORT, HOST, () => {
-  console.log(`[coderoom-sync] listening on ws://${HOST}:${PORT} data=${DATA_DIR}`);
+  console.log(`[coderoom-sync] listening on ws://${HOST}:${PORT} storage=${SUPABASE_URL ? "supabase" : DATA_DIR}`);
 });
 
-const removed = store.sweep(RETENTION_DAYS);
-if (removed) console.log(`[coderoom-sync] retention sweep removed ${removed} old room logs`);
-const sweepTimer = setInterval(() => store.sweep(RETENTION_DAYS), 6 * 3600_000);
+const sweep = async () => {
+  try {
+    const removed = await store.sweep(RETENTION_DAYS);
+    if (removed) console.log(`[coderoom-sync] retention sweep removed ${removed} old room logs`);
+  } catch (err) {
+    console.error("[sync] retention sweep failed:", err.message);
+  }
+};
+sweep();
+const sweepTimer = setInterval(sweep, 6 * 3600_000);
 sweepTimer.unref();
 
-const shutdown = () => {
+const shutdown = async () => {
   for (const client of wss.clients) client.terminate();
   wss.close();
-  store.closeAll();
-  server.close(() => process.exit(0));
   server.closeAllConnections?.();
-  setTimeout(() => process.exit(0), 1500).unref();
+  server.close();
+  setTimeout(() => process.exit(0), 5000).unref();
+  await store.closeAll(); // flushes buffered rows to Supabase
+  process.exit(0);
 };
 process.on("SIGINT", shutdown);
 process.on("SIGTERM", shutdown);

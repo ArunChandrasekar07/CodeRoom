@@ -4,7 +4,7 @@ const int = (name, fallback) => {
 };
 
 export const config = {
-  port: int("RUNNER_PORT", 8080),
+  port: int("RUNNER_PORT", int("PORT", 8080)),
   host: process.env.RUNNER_HOST || "0.0.0.0",
   secret: process.env.RUNNER_SECRET || "",
   allowNoAuth: process.env.RUNNER_ALLOW_NO_AUTH === "1",
@@ -13,6 +13,8 @@ export const config = {
   allowWeakIsolation: process.env.RUNNER_ALLOW_WEAK_ISOLATION === "1",
   /** Wrap local runs in new user/net/pid namespaces. Disable if the host forbids unshare. */
   useUnshare: process.env.RUNNER_UNSHARE !== "0",
+  /** When the runner itself runs as root, run untrusted code as this unprivileged uid (e.g. 65534) so it cannot read the runner's /proc/<pid>/environ. */
+  sandboxUid: process.env.RUNNER_SANDBOX_UID ? Number(process.env.RUNNER_SANDBOX_UID) : null,
   dockerImage: process.env.RUNNER_SANDBOX_IMAGE || "coderoom-runner",
   concurrency: int("RUNNER_CONCURRENCY", 2),
   maxPending: int("RUNNER_MAX_PENDING", 20),

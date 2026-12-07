@@ -4,7 +4,7 @@ import { spawn } from "node:child_process";
  * Runs a process with a wall-clock timeout, an output cap and whole-process-group termination.
  * Resolves (never rejects) with a plain result object so callers can report any failure mode.
  */
-export function runProcess(cmd, args, { cwd, stdin = "", timeoutMs, maxOutput, env, onTimeout }) {
+export function runProcess(cmd, args, { cwd, stdin = "", timeoutMs, maxOutput, env, onTimeout, uid }) {
   return new Promise((resolve) => {
     const started = process.hrtime.bigint();
     let stdout = "";
@@ -17,6 +17,7 @@ export function runProcess(cmd, args, { cwd, stdin = "", timeoutMs, maxOutput, e
       cwd,
       env,
       detached: true, // own process group so we can kill the whole tree
+      ...(uid != null ? { uid, gid: uid } : {}),
       stdio: ["pipe", "pipe", "pipe"],
     });
 

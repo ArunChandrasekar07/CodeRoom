@@ -1,0 +1,19 @@
+# Runner image for hosts that cannot do namespaces or Docker-in-Docker (e.g. Render).
+# The service runs as root only so it can start each untrusted program as the unprivileged user "nobody"
+# (RUNNER_SANDBOX_UID). That user cannot read the runner's environment or files, and the process cap applies to it.
+# This does NOT block network access from submitted code. Use runner/Dockerfile on a host that allows namespaces for that.
+FROM node:22-bookworm-slim
+
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends python3 default-jdk-headless g++ util-linux ca-certificates \
+ && rm -rf /var/lib/apt/lists/*
+
+WORKDIR /app
+COPY package.json ./
+COPY src ./src
+
+ENV RUNNER_SANDBOX_UID=65534 \
+    RUNNER_ALLOW_WEAK_ISOLATION=1 \
+    RUNNER_CONCURRENCY=1
+EXPOSE 10000
+CMD ["node", "src/index.mjs"]

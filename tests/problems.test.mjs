@@ -16,7 +16,7 @@ let url;
 
 before(async () => {
   server = createRunnerServer({
-    port: 0, host: "127.0.0.1", secret: SECRET, allowNoAuth: false, backend: "local", useUnshare: true,
+    port: 0, host: "127.0.0.1", secret: SECRET, allowNoAuth: false, backend: "local", useUnshare: process.env.TEST_RENDER_MODE !== "1", sandboxUid: process.env.TEST_RENDER_MODE === "1" ? 65534 : null,
     allowWeakIsolation: false, dockerImage: "x", concurrency: 4, maxPending: 50, runTimeoutMs: 5000,
     compileTimeoutMs: 30000, maxOutputBytes: 64 * 1024, maxCodeBytes: 64 * 1024, maxInputBytes: 512 * 1024,
     maxBodyBytes: 3 * 1024 * 1024, maxInputs: 25, nproc: 256, fileSizeKb: 1024,

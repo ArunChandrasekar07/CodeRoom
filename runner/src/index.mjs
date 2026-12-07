@@ -19,8 +19,8 @@ if (config.backend === "local" && config.useUnshare) {
     console.warn("[coderoom-runner] WARNING: running WITHOUT network isolation (RUNNER_ALLOW_WEAK_ISOLATION=1).");
   }
 }
-if (config.backend === "local" && process.getuid?.() === 0) {
-  console.warn("[coderoom-runner] WARNING: running as root, so the process-count limit is not enforced. Run as a non-root user.");
+if (config.backend === "local" && process.getuid?.() === 0 && !config.sandboxUid) {
+  console.warn("[coderoom-runner] WARNING: running as root, so the process-count limit is not enforced. Run as a non-root user, or set RUNNER_SANDBOX_UID.");
 }
 
 const server = createRunnerServer(config);

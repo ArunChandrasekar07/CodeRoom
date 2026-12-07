@@ -1,4 +1,4 @@
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { chmod, chown, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { LANGUAGES } from "../languages.mjs";
@@ -43,8 +43,15 @@ function wrap(config, cwd, argv, { cpuSeconds, vmemKb }) {
 export async function executeLocal(config, language, code, inputs) {
   const lang = LANGUAGES[language];
   const dir = await mkdtemp(join(tmpdir(), "coderoom-"));
+  // Only meaningful when the runner is root: run untrusted code as an unprivileged uid.
+  const uid = process.getuid?.() === 0 && config.sandboxUid ? config.sandboxUid : undefined;
   try {
     await writeFile(join(dir, lang.file), code, "utf8");
+    if (uid !== undefined) {
+      await chown(dir, uid, uid);
+      await chown(join(dir, lang.file), uid, uid);
+      await chmod(dir, 0o700);
+    }
     const env = sandboxEnv(dir);
     let compile = null;
 
@@ -58,6 +65,7 @@ export async function executeLocal(config, language, code, inputs) {
         env,
         timeoutMs: config.compileTimeoutMs,
         maxOutput: config.maxOutputBytes,
+        uid,
       });
       compile = { ok: res.exitCode === 0 && !res.timedOut, stderr: (res.stderr || res.stdout).slice(0, 8000), timedOut: res.timedOut };
       if (!compile.ok) return { compile, results: [] };
@@ -75,6 +83,7 @@ export async function executeLocal(config, language, code, inputs) {
           stdin,
           timeoutMs: config.runTimeoutMs,
           maxOutput: config.maxOutputBytes,
+          uid,
         });
       results.push(res);
       if (res.timedOut) break; // the other inputs would only burn the same wall-clock time

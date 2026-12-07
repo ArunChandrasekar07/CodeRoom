@@ -80,7 +80,8 @@ Copy `.env.example` for the full list. The ones you must set in production:
 | `SIGNING_SECRET` | web | Signs grade proofs (falls back to `RUNNER_SECRET`) |
 | `SYNC_HTTP_URL` | web (server) | HTTP base of the sync server for reports |
 | `GEMINI_API_KEY` / `GROQ_API_KEY` | web (server) | Optional, for AI reports |
-| `DATA_DIR`, `ALLOWED_ORIGINS`, `REPLAY_ALLOW_ORIGIN` | sync | Persistent disk path, allowed web origin |
+| `SUPABASE_URL`, `SUPABASE_SERVICE_KEY` | sync | Where recordings are stored (or use `DATA_DIR` on a persistent disk) |
+| `ALLOWED_ORIGINS`, `REPLAY_ALLOW_ORIGIN` | sync | Optional: restrict to your web origin |
 
 ### Scripts
 
@@ -90,18 +91,32 @@ Copy `.env.example` for the full list. The ones you must set in production:
 | `npm test` | Web/sync/grading/report suites, then the runner suite |
 | `npm run typecheck` / `npm run build` | Strict TypeScript, production build |
 
-### Deploying
+### Deploying with Vercel + Supabase + Render only
 
-- **Web:** Vercel. Set the variables above.
-- **Sync server:** needs a long-lived WebSocket process **and a persistent disk** mounted at `DATA_DIR` (Fly.io volume,
-  Railway volume, a VM). Free tiers with ephemeral disks lose recordings on restart. Terminate TLS so browsers use `wss://`.
-- **Runner:** a VM with Docker or a host that allows unprivileged namespaces. Run it as a non-root user. `docker-compose.yml`
-  is for local use: Docker's default seccomp profile blocks `unshare`, so inside it the container itself is the only boundary
-  and code there **can reach the network**. Do not expose that configuration publicly.
+1. **Supabase** (stores recordings): create a project, open SQL Editor, paste `supabase/schema.sql`, Run. Then
+   Project Settings > API Keys: copy the **Project URL** and the **secret key** (`sb_secret_...`, or the legacy `service_role` key).
+2. **Render** (sync server + runner): New > Blueprint > select this repo (it reads `render.yaml`). Fill in `SUPABASE_URL`,
+   `SUPABASE_SERVICE_KEY`, and `RUNNER_SECRET` (any long random string; keep a copy). Deploy and note both service URLs.
+3. **Vercel** (web): import the repo and set `NEXT_PUBLIC_SYNC_URL=wss://<sync>.onrender.com`,
+   `SYNC_HTTP_URL=https://<sync>.onrender.com`, `RUNNER_URL=https://<runner>.onrender.com`, `RUNNER_SECRET` (same value),
+   `SIGNING_SECRET` (another random string) and `GEMINI_API_KEY`. Deploy.
+4. Optional hardening: on the sync service set `ALLOWED_ORIGINS=https://<your-app>.vercel.app`.
+
+Notes for this setup:
+
+- Render's free tier sleeps after idle time, so the first request can take about a minute. Use a paid instance, or ping
+  `/healthz`, before a real interview.
+- On Render the runner cannot use namespaces, so submitted code runs as the unprivileged user `nobody` (it cannot read the
+  runner's secrets, and process/CPU/memory/time/output limits apply) **but can reach the network**. Fine for a portfolio demo;
+  for untrusted public traffic use a VM with Docker (`runner/Dockerfile`, `RUNNER_BACKEND=docker`).
+- A 512 MB free instance may be tight for Java compilation. If Java runs fail, move the runner to a larger instance.
+- Without Supabase, the sync server falls back to files in `DATA_DIR`, which needs a persistent disk.
+- `docker-compose.yml` is for local use only (the container is the only boundary and code there can reach the network).
 
 ## Limits and honesty
 
 - Accounts and interview history are not built; rooms are anonymous capability links.
+- The Supabase store is tested against a mock PostgREST server, not a real Supabase project; the Render blueprint is not yet deployed.
 - Verified: unit and integration tests, local browser end-to-end (two users, run, submit, replay, report), runner isolation
   checks on Linux. Not verified: real Gemini/Groq calls, the Docker backend, Windows, deployed hosts.
 - The default model names are env-overridable (`GEMINI_MODEL`, `GROQ_MODEL`); check them against current provider docs.
