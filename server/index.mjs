@@ -1,38 +1,125 @@
-// CodeRoom sync server: relays Yjs CRDT updates + presence between clients in a room.
-// Protocol-compatible with y-websocket, so the browser uses WebsocketProvider directly.
+// CodeRoom sync server: relays Yjs CRDT updates + presence, persists every room's event log,
+// and serves it back for session replay. Protocol-compatible with y-websocket.
 import http from "node:http";
 import { createRequire } from "node:module";
 import { WebSocketServer } from "ws";
+import { createStore, ROOM_NAME_RE } from "./persistence.mjs";
 
 const require = createRequire(import.meta.url);
-const { setupWSConnection } = require("y-websocket/bin/utils");
+const { setupWSConnection, setPersistence } = require("y-websocket/bin/utils");
 
-const PORT = Number(process.env.SYNC_PORT || 1234);
+const num = (name, fallback) => {
+  const v = Number(process.env[name]);
+  return Number.isFinite(v) && v > 0 ? v : fallback;
+};
+
+const PORT = num("SYNC_PORT", 1234);
 const HOST = process.env.SYNC_HOST || "0.0.0.0";
+const DATA_DIR = process.env.DATA_DIR || "./data";
+const ALLOWED_ORIGINS = (process.env.ALLOWED_ORIGINS || "").split(",").map((s) => s.trim()).filter(Boolean);
+const REPLAY_ORIGIN = process.env.REPLAY_ALLOW_ORIGIN || "*";
+const TRUST_PROXY = process.env.TRUST_PROXY === "1";
+const MAX_CONN_PER_IP = num("MAX_CONN_PER_IP", 30);
+const RETENTION_DAYS = num("RETENTION_DAYS", 30);
+
+const store = createStore({
+  dir: DATA_DIR,
+  maxRoomBytes: num("MAX_ROOM_MB", 25) * 1024 * 1024,
+  maxTotalBytes: num("MAX_TOTAL_MB", 2048) * 1024 * 1024,
+});
+setPersistence({ bindState: (name, doc) => store.bindState(name, doc), writeState: (name) => store.writeState(name) });
+
+const ipOf = (req) => {
+  if (TRUST_PROXY) {
+    const fwd = req.headers["x-forwarded-for"];
+    if (typeof fwd === "string" && fwd) return fwd.split(",")[0].trim();
+  }
+  return req.socket.remoteAddress || "unknown";
+};
+
+// ---- tiny per-IP limiter for the HTTP replay endpoint
+const replayHits = new Map();
+const replayAllowed = (ip) => {
+  const now = Date.now();
+  const recent = (replayHits.get(ip) || []).filter((t) => now - t < 60_000);
+  if (recent.length >= 30) return false;
+  recent.push(now);
+  replayHits.set(ip, recent);
+  if (replayHits.size > 5000) for (const [k, v] of replayHits) if (v.every((t) => now - t >= 60_000)) replayHits.delete(k);
+  return true;
+};
+
+const send = (res, status, body, headers = {}) => {
+  const data = typeof body === "string" ? body : JSON.stringify(body);
+  res.writeHead(status, { "content-type": "application/json", "cache-control": "no-store", ...headers });
+  res.end(data);
+};
 
 const server = http.createServer((req, res) => {
-  if (req.url === "/healthz") {
-    res.writeHead(200, { "content-type": "application/json" });
-    res.end(JSON.stringify({ ok: true, service: "coderoom-sync", uptime: process.uptime() }));
-    return;
+  const url = new URL(req.url || "/", "http://x");
+
+  if (url.pathname === "/healthz") {
+    return send(res, 200, { ok: true, service: "coderoom-sync", uptime: process.uptime(), storedBytes: store.totalBytes });
   }
-  res.writeHead(200, { "content-type": "text/plain" });
-  res.end("CodeRoom sync server");
+
+  const m = url.pathname.match(/^\/replay\/([a-z0-9]{3}-[a-z0-9]{3}-[a-z0-9]{3})$/);
+  if (m) {
+    const cors = { "access-control-allow-origin": REPLAY_ORIGIN };
+    if (req.method === "OPTIONS") return send(res, 204, "", { ...cors, "access-control-allow-methods": "GET" });
+    if (req.method !== "GET") return send(res, 405, { error: "method not allowed" }, cors);
+    if (!replayAllowed(ipOf(req))) return send(res, 429, { error: "too many requests" }, { ...cors, "retry-after": "30" });
+    try {
+      const { updates, truncated } = store.read(`coderoom-${m[1]}`);
+      if (updates.length === 0) return send(res, 404, { error: "no recording for this room" }, cors);
+      return send(res, 200, { room: m[1], updates, truncated }, cors);
+    } catch (err) {
+      console.error("[sync] replay failed:", err);
+      return send(res, 500, { error: "replay failed" }, cors);
+    }
+  }
+
+  if (url.pathname === "/") return send(res, 200, "CodeRoom sync server", { "content-type": "text/plain" });
+  send(res, 404, { error: "not found" });
 });
 
-const wss = new WebSocketServer({ server });
+const wss = new WebSocketServer({ noServer: true, maxPayload: 2 * 1024 * 1024 });
+const connsByIp = new Map();
 
-wss.on("connection", (conn, req) => {
-  setupWSConnection(conn, req, { gc: true });
+server.on("upgrade", (req, socket, head) => {
+  const reject = (code, text) => {
+    socket.write(`HTTP/1.1 ${code} ${text}\r\nConnection: close\r\n\r\n`);
+    socket.destroy();
+  };
+  const docName = decodeURIComponent((req.url || "").slice(1).split("?")[0]);
+  if (!ROOM_NAME_RE.test(docName)) return reject(400, "Bad Request");
+  if (ALLOWED_ORIGINS.length && !ALLOWED_ORIGINS.includes(req.headers.origin || "")) return reject(403, "Forbidden");
+  const ip = ipOf(req);
+  if ((connsByIp.get(ip) || 0) >= MAX_CONN_PER_IP) return reject(429, "Too Many Requests");
+
+  wss.handleUpgrade(req, socket, head, (conn) => {
+    connsByIp.set(ip, (connsByIp.get(ip) || 0) + 1);
+    conn.on("close", () => {
+      const left = (connsByIp.get(ip) || 1) - 1;
+      if (left <= 0) connsByIp.delete(ip);
+      else connsByIp.set(ip, left);
+    });
+    setupWSConnection(conn, req, { docName, gc: true });
+  });
 });
 
 server.listen(PORT, HOST, () => {
-  console.log(`[coderoom-sync] listening on ws://${HOST}:${PORT}`);
+  console.log(`[coderoom-sync] listening on ws://${HOST}:${PORT} data=${DATA_DIR}`);
 });
+
+const removed = store.sweep(RETENTION_DAYS);
+if (removed) console.log(`[coderoom-sync] retention sweep removed ${removed} old room logs`);
+const sweepTimer = setInterval(() => store.sweep(RETENTION_DAYS), 6 * 3600_000);
+sweepTimer.unref();
 
 const shutdown = () => {
   for (const client of wss.clients) client.terminate();
   wss.close();
+  store.closeAll();
   server.close(() => process.exit(0));
   server.closeAllConnections?.();
   setTimeout(() => process.exit(0), 1500).unref();

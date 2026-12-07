@@ -1,61 +1,33 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
-import Editor, { loader } from "@monaco-editor/react";
-import * as monaco from "monaco-editor";
+import Editor from "@monaco-editor/react";
 import type { editor as MonacoEditor } from "monaco-editor";
 import * as Y from "yjs";
 import { WebsocketProvider } from "y-websocket";
-import { Check, Copy, Lock, Play, Square, Wifi, WifiOff } from "lucide-react";
+import { Check, Copy, Film, Lock, Play, Send, Wifi, WifiOff } from "lucide-react";
 import { Logo } from "@/components/Logo";
-import { LANGUAGES, getLanguage, type LanguageId } from "@/lib/languages";
+import { EDITOR_FONT, defineTheme, setupMonaco } from "@/components/monaco";
+import { LANGUAGES, getLanguage, isLanguageId, type LanguageId } from "@/lib/languages";
+import { PROBLEMS, getProblem } from "@/lib/problems";
 import { randomIdentity } from "@/lib/room";
-import { runJavaScript, type RunResult } from "@/lib/runner";
+import { runJavaScript } from "@/lib/runner";
+import { getStarter, isUntouchedStarter } from "@/lib/starters";
+import { isBusy, type Busy, type SharedGrade, type SharedRun } from "@/lib/shared";
+import type { Grade } from "@/server/judge";
+import { ProblemPanel } from "./ProblemPanel";
+import { ConsolePanel, TestsPanel } from "./ResultPanels";
+
+setupMonaco();
 
 type Status = "connecting" | "connected" | "disconnected";
+type Tab = "problem" | "console" | "tests";
 interface Peer {
   id: number;
   name: string;
   color: string;
   self: boolean;
-}
-
-// Use the locally bundled Monaco (same instance y-monaco binds to) instead of the CDN copy.
-if (typeof window !== "undefined") {
-  (self as unknown as { MonacoEnvironment: unknown }).MonacoEnvironment = {
-    getWorker(_: string, label: string) {
-      if (label === "typescript" || label === "javascript") {
-        return new Worker(new URL("monaco-editor/esm/vs/language/typescript/ts.worker.js", import.meta.url));
-      }
-      return new Worker(new URL("monaco-editor/esm/vs/editor/editor.worker.js", import.meta.url));
-    },
-  };
-  loader.config({ monaco });
-}
-
-function defineTheme(m: typeof monaco) {
-  m.editor.defineTheme("coderoom", {
-    base: "vs-dark",
-    inherit: true,
-    rules: [
-      { token: "comment", foreground: "5b6275", fontStyle: "italic" },
-      { token: "keyword", foreground: "a5b0ff" },
-      { token: "string", foreground: "2dd4bf" },
-      { token: "number", foreground: "fbbf24" },
-    ],
-    colors: {
-      "editor.background": "#07080b",
-      "editorGutter.background": "#07080b",
-      "editor.lineHighlightBackground": "#0d0f14",
-      "editorLineNumber.foreground": "#3a4052",
-      "editorLineNumber.activeForeground": "#8b93a7",
-      "editorCursor.foreground": "#7c8cff",
-      "editor.selectionBackground": "#7c8cff33",
-      "editorIndentGuide.background1": "#161a23",
-      "scrollbarSlider.background": "#232838aa",
-    },
-  });
 }
 
 const SYNC_URL = process.env.NEXT_PUBLIC_SYNC_URL || "ws://localhost:1234";
@@ -72,84 +44,109 @@ function loadIdentity() {
   return id;
 }
 
+function rememberRoom(roomId: string) {
+  try {
+    const list: { id: string; at: number }[] = JSON.parse(localStorage.getItem("coderoom:recent") || "[]");
+    const next = [{ id: roomId, at: Date.now() }, ...list.filter((r) => r.id !== roomId)].slice(0, 8);
+    localStorage.setItem("coderoom:recent", JSON.stringify(next));
+  } catch {}
+}
+
 export function RoomWorkspace({ roomId }: { roomId: string }) {
   const identity = useMemo(loadIdentity, []);
   const ydoc = useMemo(() => new Y.Doc(), []);
+  const meta = useMemo(() => ydoc.getMap<unknown>("meta"), [ydoc]);
+  const events = useMemo(() => ydoc.getArray<Record<string, unknown>>("events"), [ydoc]);
   const [provider, setProvider] = useState<WebsocketProvider | null>(null);
   const [editor, setEditor] = useState<MonacoEditor.IStandaloneCodeEditor | null>(null);
 
   const [status, setStatus] = useState<Status>("connecting");
   const [peers, setPeers] = useState<Peer[]>([]);
   const [language, setLanguage] = useState<LanguageId>("javascript");
-  const [result, setResult] = useState<RunResult | null>(null);
-  const [running, setRunning] = useState(false);
+  const [problemId, setProblemId] = useState<string | null>(null);
+  const [lastRun, setLastRun] = useState<SharedRun | null>(null);
+  const [lastGrade, setLastGrade] = useState<SharedGrade | null>(null);
+  const [busy, setBusy] = useState<Busy | null>(null);
+  const [tab, setTab] = useState<Tab>("console");
+  const [stdin, setStdin] = useState("");
   const [copied, setCopied] = useState(false);
+  const [notice, setNotice] = useState<string | null>(null);
+  const [, tick] = useState(0);
 
-  const meta = useMemo(() => ydoc.getMap<unknown>("meta"), [ydoc]);
+  const problem = getProblem(problemId);
+  const lang = getLanguage(language);
+  const busyNow = isBusy(busy);
+  const iAmBusy = busyNow && busy?.by === identity.name;
+
+  useEffect(() => rememberRoom(roomId), [roomId]);
 
   // Connect to the sync server.
   useEffect(() => {
-    const provider = new WebsocketProvider(SYNC_URL, `coderoom-${roomId}`, ydoc, { connect: true });
-    setProvider(provider);
-    provider.awareness.setLocalStateField("user", identity);
-
+    const p = new WebsocketProvider(SYNC_URL, `coderoom-${roomId}`, ydoc, { connect: true });
+    setProvider(p);
+    p.awareness.setLocalStateField("user", identity);
     const onStatus = ({ status: s }: { status: Status }) => setStatus(s);
-    provider.on("status", onStatus);
-
+    p.on("status", onStatus);
     const syncPeers = () => {
       const list: Peer[] = [];
-      provider.awareness.getStates().forEach((state, clientId) => {
+      p.awareness.getStates().forEach((state, clientId) => {
         const u = (state as { user?: { name: string; color: string } }).user;
         if (u) list.push({ id: clientId, name: u.name, color: u.color, self: clientId === ydoc.clientID });
       });
       setPeers(list);
       injectCursorStyles(list);
     };
-    provider.awareness.on("change", syncPeers);
+    p.awareness.on("change", syncPeers);
     syncPeers();
-
     return () => {
-      provider.awareness.off("change", syncPeers);
-      provider.off("status", onStatus);
-      provider.destroy();
+      p.awareness.off("change", syncPeers);
+      p.off("status", onStatus);
+      p.destroy();
       setProvider(null);
     };
   }, [roomId, ydoc, identity]);
 
-  // Mirror shared metadata (language, last run) into React state.
+  // Mirror shared metadata into React state.
   useEffect(() => {
     const read = () => {
-      const lang = meta.get("language") as LanguageId | undefined;
-      if (lang) setLanguage(lang);
-      const last = meta.get("lastRun") as RunResult | undefined;
-      if (last) setResult(last);
-      setRunning(Boolean(meta.get("running")));
+      const l = meta.get("language");
+      if (isLanguageId(l)) setLanguage(l);
+      const pid = meta.get("problemId");
+      setProblemId(typeof pid === "string" && getProblem(pid) ? pid : null);
+      setLastRun((meta.get("lastRun") as SharedRun) ?? null);
+      setLastGrade((meta.get("lastGrade") as SharedGrade) ?? null);
+      setBusy((meta.get("run") as Busy) ?? null);
     };
     meta.observe(read);
     read();
     return () => meta.unobserve(read);
   }, [meta]);
 
-  // Bind Monaco to the shared Y.Text once both the editor and the provider exist.
+  // Re-evaluate the busy expiry even if nobody clears the flag (a client that crashed mid-run).
+  useEffect(() => {
+    if (!busy) return;
+    const id = setInterval(() => tick((n) => n + 1), 5000);
+    return () => clearInterval(id);
+  }, [busy]);
+
+  // Bind Monaco to the shared text once both exist.
   useEffect(() => {
     if (!editor || !provider) return;
     let cancelled = false;
     let binding: { destroy: () => void } | null = null;
     let seeded = false;
     const ytext = ydoc.getText("code");
-
-    // Seed the starter code only if, after the initial sync, the room is still empty.
     const seed = () => {
       if (seeded || cancelled) return;
       seeded = true;
       if (ytext.length === 0) {
         ydoc.transact(() => {
-          if (!meta.get("language")) meta.set("language", "javascript");
-          ytext.insert(0, getLanguage((meta.get("language") as string) || "javascript").starter);
+          const l = isLanguageId(meta.get("language")) ? (meta.get("language") as LanguageId) : "javascript";
+          if (!meta.get("language")) meta.set("language", l);
+          ytext.insert(0, getStarter(typeof meta.get("problemId") === "string" ? (meta.get("problemId") as string) : null, l));
         });
       }
     };
-
     import("y-monaco").then(({ MonacoBinding }) => {
       const model = editor.getModel();
       if (cancelled || !model) return;
@@ -157,7 +154,6 @@ export function RoomWorkspace({ roomId }: { roomId: string }) {
       if (provider.synced) seed();
       else provider.once("sync", seed);
     });
-
     return () => {
       cancelled = true;
       provider.off("sync", seed);
@@ -165,30 +161,157 @@ export function RoomWorkspace({ roomId }: { roomId: string }) {
     };
   }, [editor, provider, ydoc, meta]);
 
+  /** Swap the template only if nobody has started writing. */
+  const applyTemplate = useCallback(
+    (nextProblem: string | null, nextLang: LanguageId) => {
+      const ytext = ydoc.getText("code");
+      if (isUntouchedStarter(ytext.toString())) {
+        ytext.delete(0, ytext.length);
+        ytext.insert(0, getStarter(nextProblem, nextLang));
+      }
+    },
+    [ydoc]
+  );
+
   const changeLanguage = (id: LanguageId) => {
-    const ytext = ydoc.getText("code");
     ydoc.transact(() => {
       meta.set("language", id);
-      // Swap the starter only when the buffer is untouched (still equals a starter template).
-      const current = ytext.toString();
-      const isStarter = LANGUAGES.some((l) => l.starter === current);
-      if (isStarter || current.trim() === "") {
-        ytext.delete(0, ytext.length);
-        ytext.insert(0, getLanguage(id).starter);
-      }
+      applyTemplate(problemId, id);
+      events.push([{ t: Date.now(), type: "language", language: id }]);
     });
   };
 
-  const run = async () => {
-    const lang = getLanguage(language);
-    if (!lang.runnable || running) return;
-    ydoc.transact(() => meta.set("running", true));
-    const res = await runJavaScript(ydoc.getText("code").toString());
+  const changeProblem = (id: string) => {
+    const next = id === "" ? null : id;
     ydoc.transact(() => {
-      meta.set("lastRun", res);
-      meta.set("running", false);
+      if (next) meta.set("problemId", next);
+      else meta.delete("problemId");
+      applyTemplate(next, language);
+      events.push([{ t: Date.now(), type: "problem", problemId: next }]);
     });
+    setTab(next ? "problem" : "console");
   };
+
+  const setBusyFlag = (kind: "run" | "grade" | null) =>
+    ydoc.transact(() => {
+      if (kind) meta.set("run", { by: identity.name, since: Date.now(), kind } satisfies Busy);
+      else if ((meta.get("run") as Busy | undefined)?.by === identity.name) meta.delete("run");
+    });
+
+  const showNotice = (msg: string) => {
+    setNotice(msg);
+    setTimeout(() => setNotice(null), 5000);
+  };
+
+  const run = async () => {
+    if (busyNow || !editor) return;
+    const code = ydoc.getText("code").toString();
+    if (!code.trim()) return showNotice("Write some code first.");
+    setTab("console");
+    setBusyFlag("run");
+    const base = { by: identity.name, at: Date.now(), language };
+    let shared: SharedRun;
+    try {
+      const res = await fetch("/api/run", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ language, code, stdin, roomId }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (res.ok) {
+        if (data.compile && data.compile.ok === false) {
+          shared = { ...base, compileError: data.compile.message };
+        } else {
+          const r = data.result;
+          shared = { ...base, ...r };
+        }
+      } else if (res.status === 503 && language === "javascript") {
+        const r = await runJavaScript(code);
+        shared = { ...base, stdout: r.stdout, stderr: r.stderr, timedOut: r.timedOut, timeMs: r.durationMs, exitCode: r.stderr ? 1 : 0, inBrowser: true };
+      } else {
+        shared = { ...base, error: data.error || `Run failed (${res.status}).` };
+      }
+    } catch {
+      shared = { ...base, error: "Could not reach the server. Check your connection." };
+    }
+    ydoc.transact(() => {
+      meta.set("lastRun", shared);
+      events.push([
+        {
+          t: Date.now(),
+          type: "run",
+          language,
+          exitCode: shared.exitCode ?? (shared.error ? -1 : 0),
+          timeMs: shared.timeMs ?? 0,
+          timedOut: !!shared.timedOut,
+          compileError: !!shared.compileError,
+        },
+      ]);
+    });
+    setBusyFlag(null);
+  };
+
+  const submit = async () => {
+    if (busyNow || !editor || !problem) return;
+    const code = ydoc.getText("code").toString();
+    if (!code.trim()) return showNotice("Write some code first.");
+    setTab("tests");
+    setBusyFlag("grade");
+    const base = { by: identity.name, at: Date.now(), problemId: problem.id, language };
+    let shared: SharedGrade;
+    let proof: { ts: number; codeHash: string; sig: string } | null = null;
+    try {
+      const res = await fetch("/api/grade", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ problemId: problem.id, language, code, roomId }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (res.ok) {
+        shared = { ...base, grade: data.grade as Grade };
+        proof = data.proof;
+      } else {
+        shared = { ...base, error: res.status === 503 ? "The grader is not available right now (runner service offline)." : data.error || `Grading failed (${res.status}).` };
+      }
+    } catch {
+      shared = { ...base, error: "Could not reach the server. Check your connection." };
+    }
+    ydoc.transact(() => {
+      meta.set("lastGrade", shared);
+      if (shared.grade && proof) {
+        events.push([
+          {
+            t: Date.now(),
+            type: "grade",
+            problemId: problem.id,
+            language,
+            verdict: shared.grade.verdict,
+            passed: shared.grade.passed,
+            total: shared.grade.total,
+            maxTimeMs: shared.grade.maxTimeMs,
+            codeHash: proof.codeHash,
+            proofTs: proof.ts,
+            sig: proof.sig,
+          },
+        ]);
+      }
+    });
+    setBusyFlag(null);
+  };
+
+  // Ctrl/Cmd+Enter runs.
+  const runRef = useRef(run);
+  runRef.current = run;
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key === "Enter") {
+        e.preventDefault();
+        void runRef.current();
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
 
   const copyLink = async () => {
     try {
@@ -198,11 +321,14 @@ export function RoomWorkspace({ roomId }: { roomId: string }) {
     } catch {}
   };
 
-  const lang = getLanguage(language);
+  const tabs: { id: Tab; label: string }[] = [
+    { id: "problem", label: "Problem" },
+    { id: "console", label: "Console" },
+    { id: "tests", label: "Tests" },
+  ];
 
   return (
     <div className="flex h-screen flex-col bg-bg">
-      {/* Top bar */}
       <header className="flex h-14 shrink-0 items-center justify-between border-b border-line bg-surface/80 px-4 backdrop-blur">
         <div className="flex items-center gap-5">
           <Link href="/" aria-label="Home">
@@ -212,7 +338,6 @@ export function RoomWorkspace({ roomId }: { roomId: string }) {
             <Lock size={11} /> {roomId}
           </span>
         </div>
-
         <div className="flex items-center gap-3">
           <div className="hidden items-center gap-1.5 text-xs sm:flex" role="status">
             {status === "connected" ? (
@@ -226,7 +351,6 @@ export function RoomWorkspace({ roomId }: { roomId: string }) {
               </>
             )}
           </div>
-
           <div className="flex -space-x-2" aria-label={`${peers.length} participant${peers.length === 1 ? "" : "s"}`}>
             {peers.map((p) => (
               <span
@@ -239,7 +363,9 @@ export function RoomWorkspace({ roomId }: { roomId: string }) {
               </span>
             ))}
           </div>
-
+          <Link href={`/replay/${roomId}`} className="btn-ghost !py-1.5 text-xs" title="Replay this session and generate a report">
+            <Film size={14} /> Replay
+          </Link>
           <button onClick={copyLink} className="btn-ghost !py-1.5 text-xs">
             {copied ? <Check size={14} className="text-accent" /> : <Copy size={14} />}
             {copied ? "Copied" : "Invite"}
@@ -247,9 +373,24 @@ export function RoomWorkspace({ roomId }: { roomId: string }) {
         </div>
       </header>
 
-      {/* Toolbar */}
-      <div className="flex h-12 shrink-0 items-center justify-between border-b border-line bg-bg px-4">
-        <div className="flex items-center gap-2">
+      <div className="flex h-12 shrink-0 items-center justify-between gap-3 border-b border-line bg-bg px-4">
+        <div className="flex min-w-0 items-center gap-2">
+          <label htmlFor="problem" className="sr-only">
+            Problem
+          </label>
+          <select
+            id="problem"
+            value={problemId ?? ""}
+            onChange={(e) => changeProblem(e.target.value)}
+            className="max-w-[11rem] truncate rounded-md border border-line bg-surface px-2.5 py-1.5 text-xs text-slate-200 focus:border-brand/60 focus:outline-none sm:max-w-none"
+          >
+            <option value="">Free coding</option>
+            {PROBLEMS.map((p) => (
+              <option key={p.id} value={p.id}>
+                {p.title} ({p.difficulty})
+              </option>
+            ))}
+          </select>
           <label htmlFor="lang" className="sr-only">
             Language
           </label>
@@ -262,18 +403,33 @@ export function RoomWorkspace({ roomId }: { roomId: string }) {
             {LANGUAGES.map((l) => (
               <option key={l.id} value={l.id}>
                 {l.label}
-                {l.runnable ? "" : " (editor only)"}
               </option>
             ))}
           </select>
         </div>
-        <button onClick={run} disabled={!lang.runnable || running || !editor} className="btn-primary !py-1.5 text-xs">
-          {running ? <Square size={13} /> : <Play size={13} />} {running ? "Running…" : "Run"}
-        </button>
+        <div className="flex items-center gap-2">
+          {busyNow && !iAmBusy && <span className="hidden text-xs text-muted sm:inline">{busy?.by} is {busy?.kind === "grade" ? "grading" : "running"}…</span>}
+          <button onClick={run} disabled={busyNow || !editor} className="btn-ghost !py-1.5 text-xs" title="Ctrl/Cmd + Enter">
+            <Play size={13} /> {iAmBusy && busy?.kind === "run" ? "Running…" : "Run"}
+          </button>
+          <button
+            onClick={submit}
+            disabled={busyNow || !editor || !problem}
+            className="btn-primary !py-1.5 text-xs"
+            title={problem ? "Grade against hidden tests" : "Pick a problem to submit"}
+          >
+            <Send size={13} /> {iAmBusy && busy?.kind === "grade" ? "Grading…" : "Submit"}
+          </button>
+        </div>
       </div>
 
-      {/* Workspace */}
-      <div className="grid min-h-0 flex-1 grid-rows-[1fr_220px] md:grid-cols-[1fr_380px] md:grid-rows-1">
+      {notice && (
+        <div role="alert" className="border-b border-amber-300/20 bg-amber-300/10 px-4 py-1.5 text-xs text-amber-200">
+          {notice}
+        </div>
+      )}
+
+      <div className="grid min-h-0 flex-1 grid-rows-[1fr_300px] md:grid-cols-[1fr_420px] md:grid-rows-1">
         <div className="min-h-0 min-w-0 border-b border-line md:border-b-0 md:border-r">
           <Editor
             height="100%"
@@ -284,7 +440,7 @@ export function RoomWorkspace({ roomId }: { roomId: string }) {
             loading={<div className="text-sm text-muted">Loading editor…</div>}
             options={{
               fontSize: 14,
-              fontFamily: "JetBrains Mono, ui-monospace, Menlo, Consolas, monospace",
+              fontFamily: EDITOR_FONT,
               fontLigatures: true,
               minimap: { enabled: false },
               scrollBeyondLastLine: false,
@@ -296,25 +452,26 @@ export function RoomWorkspace({ roomId }: { roomId: string }) {
             }}
           />
         </div>
-
         <aside className="flex min-h-0 flex-col bg-surface/40">
-          <div className="flex h-10 shrink-0 items-center justify-between border-b border-line px-4">
-            <span className="font-mono text-xs uppercase tracking-widest text-muted">Output</span>
-            {result && (
-              <span className={`font-mono text-xs ${result.stderr ? "text-rose-400" : "text-accent"}`}>
-                {result.durationMs} ms
-              </span>
-            )}
+          <div role="tablist" className="flex h-10 shrink-0 border-b border-line">
+            {tabs.map((t) => (
+              <button
+                key={t.id}
+                role="tab"
+                aria-selected={tab === t.id}
+                onClick={() => setTab(t.id)}
+                className={`flex-1 font-mono text-xs uppercase tracking-widest transition ${
+                  tab === t.id ? "border-b-2 border-brand text-white" : "text-muted hover:text-white"
+                }`}
+              >
+                {t.label}
+              </button>
+            ))}
           </div>
-          <div className="min-h-0 flex-1 overflow-auto p-4 font-mono text-[13px] leading-6">
-            {!lang.runnable && (
-              <p className="mb-3 rounded-md border border-line bg-bg p-3 text-xs leading-5 text-muted">
-                {lang.label} execution arrives with the Docker sandbox service. You can still edit it together in real time.
-              </p>
-            )}
-            {!result && lang.runnable && <p className="text-subtle">Press Run to execute. Output is shared with everyone in the room.</p>}
-            {result?.stdout && <pre className="whitespace-pre-wrap text-slate-200">{result.stdout}</pre>}
-            {result?.stderr && <pre className="whitespace-pre-wrap text-rose-400">{result.stderr}</pre>}
+          <div className="min-h-0 flex-1">
+            {tab === "problem" && <div className="h-full overflow-auto"><ProblemPanel problem={problem ?? null} /></div>}
+            {tab === "console" && <ConsolePanel run={lastRun} stdin={stdin} onStdin={setStdin} running={busyNow && busy?.kind === "run"} />}
+            {tab === "tests" && <TestsPanel result={lastGrade} grading={busyNow && busy?.kind === "grade"} />}
           </div>
         </aside>
       </div>
@@ -322,7 +479,6 @@ export function RoomWorkspace({ roomId }: { roomId: string }) {
   );
 }
 
-/** Per-client cursor colors for y-monaco's remote selection classes. */
 function injectCursorStyles(peers: Peer[]) {
   let el = document.getElementById("coderoom-cursors") as HTMLStyleElement | null;
   if (!el) {

@@ -1,6 +1,24 @@
+# Local full stack for the backend services. Run the web app with `npm run dev:web` (or deploy to Vercel).
+# Requires RUNNER_SECRET in your shell or an .env file next to this file.
 services:
   sync:
     build: ./server
-    ports:
-      - "1234:1234"
+    ports: ["1234:1234"]
+    volumes: ["sync-data:/data"]
     restart: unless-stopped
+  runner:
+    build: ./runner
+    ports: ["8080:8080"]
+    environment:
+      RUNNER_SECRET: ${RUNNER_SECRET:?set RUNNER_SECRET}
+      # Docker's default seccomp profile blocks unshare, so namespaces are not available inside the container.
+      # The container itself is the boundary here; for hard isolation use RUNNER_BACKEND=docker on a bare host.
+      RUNNER_UNSHARE: "0"
+      RUNNER_ALLOW_WEAK_ISOLATION: "1"
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: [ALL]
+    mem_limit: 1g
+    pids_limit: 512
+    restart: unless-stopped
+volumes:
+  sync-data:

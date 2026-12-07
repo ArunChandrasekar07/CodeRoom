@@ -4,13 +4,16 @@
   "private": true,
   "description": "Real-time collaborative coding interview platform",
   "scripts": {
-    "dev": "concurrently -n web,sync -c cyan,magenta \"next dev\" \"node server/index.mjs\"",
+    "dev": "concurrently -n web,sync,runner -c cyan,magenta,yellow \"next dev\" \"node --env-file-if-exists=.env.local server/index.mjs\" \"node --env-file-if-exists=.env.local runner/src/index.mjs\"",
     "dev:web": "next dev",
-    "dev:sync": "node server/index.mjs",
+    "dev:sync": "node --env-file-if-exists=.env.local server/index.mjs",
     "build": "next build",
     "start": "next start",
     "typecheck": "tsc --noEmit",
-    "test": "node --test tests/*.test.mjs"
+    "test": "node --test --test-timeout=120000 tests/*.test.mjs && npm --prefix runner test",
+    "predev": "node scripts/ensure-env.mjs",
+    "dev:runner": "node --env-file-if-exists=.env.local runner/src/index.mjs",
+    "test:web": "node --test --test-timeout=120000 tests/*.test.mjs"
   },
   "dependencies": {
     "@monaco-editor/react": "^4.7.0",

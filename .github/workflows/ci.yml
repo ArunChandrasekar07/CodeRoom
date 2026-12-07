@@ -17,6 +17,8 @@ jobs:
       - run: npm ci
       - run: npm run typecheck
       - run: npm test
+        env:
+          TEST_NO_UNSHARE: "1"
       - run: npm run build
         env:
           NEXT_TELEMETRY_DISABLED: 1

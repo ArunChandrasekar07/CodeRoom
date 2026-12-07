@@ -23,33 +23,33 @@ const features: { icon: typeof Users; title: string; body: string; status: Statu
     status: "Live",
   },
   {
-    icon: Zap,
-    title: "Run code in the room",
-    body: "Execute and share output with everyone in the session. JavaScript runs today in a terminable worker with a hard timeout.",
-    status: "Live",
-  },
-  {
     icon: Boxes,
     title: "Sandboxed multi-language runner",
-    body: "Python, Java, C++ and TypeScript in Docker containers with CPU, memory, PID and network limits behind a Redis job queue.",
-    status: "Building",
+    body: "JavaScript, TypeScript, Python, Java and C++ run in a separate service with no network, CPU, memory and process limits, output caps and queue backpressure.",
+    status: "Live",
   },
   {
     icon: ShieldCheck,
     title: "Hidden test grading",
-    body: "Pick problems from a bank and grade submissions against hidden test cases with per-case timing.",
-    status: "Planned",
+    body: "Five problems with server-only hidden tests. Verdicts (AC, WA, TLE, RE, CE) are signed so tampering shows up in the report.",
+    status: "Live",
   },
   {
     icon: History,
     title: "Session replay",
-    body: "Every edit is an event. Scrub through the interview like a video to see how a candidate actually reasoned.",
-    status: "Planned",
+    body: "Every edit is logged server-side. Scrub through the interview like a video with run and submit markers.",
+    status: "Live",
   },
   {
     icon: Bot,
     title: "AI interview report",
-    body: "An LLM reads the replay and test results to summarize approach, complexity, code quality and how they got unstuck.",
+    body: "Verified facts come from the replay and grader; a Gemini or Groq model writes the assessment, with a rule-based fallback. Advisory only.",
+    status: "Live",
+  },
+  {
+    icon: Zap,
+    title: "Accounts and interview history",
+    body: "Sign-in, saved interviews and team dashboards. Rooms are anonymous today; recent rooms are remembered in your browser only.",
     status: "Planned",
   },
 ];
@@ -68,11 +68,11 @@ const badge: Record<Status, string> = {
 };
 
 const roadmap = [
-  { phase: "Phase 1", title: "Live rooms", items: ["Next.js app", "CRDT editor with presence", "JS runner with timeout"], done: true },
-  { phase: "Phase 2", title: "Accounts and history", items: ["Supabase auth", "Interview dashboard", "Persistent rooms"], done: false },
-  { phase: "Phase 3", title: "Sandbox service", items: ["Docker runner", "Redis job queue", "Resource limits"], done: false },
-  { phase: "Phase 4", title: "Problems and grading", items: ["Problem bank", "Hidden tests", "Per-case metrics"], done: false },
-  { phase: "Phase 5", title: "Replay and AI report", items: ["Event-sourced replay", "Timeline scrubber", "LLM feedback"], done: false },
+  { phase: "Phase 1", title: "Live rooms", items: ["Next.js app", "CRDT editor with presence", "Shared output"], done: true },
+  { phase: "Phase 2", title: "Sandbox runner", items: ["5 languages", "No-network namespaces or Docker", "Queue with backpressure"], done: true },
+  { phase: "Phase 3", title: "Problems and grading", items: ["5 problems", "Hidden tests", "Signed verdicts"], done: true },
+  { phase: "Phase 4", title: "Replay and AI report", items: ["Durable event log", "Timeline scrubber", "LLM or rule-based report"], done: true },
+  { phase: "Phase 5", title: "Accounts and history", items: ["Supabase auth", "Interview dashboard", "Team workspaces"], done: false },
 ];
 
 export default function Home() {
@@ -172,10 +172,12 @@ export default function Home() {
    ▼
 Sync server (WebSocket)  ──►  Room state (CRDT doc)
    │
-   ├──►  Run request ─► Redis queue ─► Docker sandbox   (Phase 3)
-   │                                    cpu · mem · pid · no network
-   ├──►  Event log (Postgres)  ───────► Session replay  (Phase 5)
-   └──►  Replay + test results ───────► AI report       (Phase 5)`}
+   ├──►  Append-only event log (disk) ─► Session replay
+   │
+Next.js API routes
+   ├──►  /api/run, /api/grade ─► Runner service (bounded queue)
+   │                              no network · cpu · mem · pid limits
+   └──►  /api/report ─► replay facts + signed grades ─► Gemini / Groq`}
               </pre>
             </div>
             <div className="grid gap-4">
