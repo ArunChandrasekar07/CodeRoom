@@ -30,6 +30,14 @@ if (!!SUPABASE_URL !== !!SUPABASE_KEY) {
   console.error("[coderoom-sync] FATAL: set both SUPABASE_URL and SUPABASE_SERVICE_KEY, or neither.");
   process.exit(1);
 }
+if (SUPABASE_URL && !/^https?:\/\/[^/\s]+\.[^/\s]+\/?$/.test(SUPABASE_URL)) {
+  console.error(`[coderoom-sync] FATAL: SUPABASE_URL must be your project URL like https://abcd.supabase.co (no path, no key). Got: ${SUPABASE_URL.slice(0, 12)}...`);
+  process.exit(1);
+}
+if (SUPABASE_KEY?.startsWith("sb_publishable_") || SUPABASE_KEY?.split(".")[1]?.includes("YW5vbi")) {
+  console.error("[coderoom-sync] FATAL: SUPABASE_SERVICE_KEY is a publishable/anon key. Use the secret key (sb_secret_...) or the legacy service_role key.");
+  process.exit(1);
+}
 const maxRoomBytes = num("MAX_ROOM_MB", 25) * 1024 * 1024;
 const store = SUPABASE_URL
   ? createSupabaseStore({ url: SUPABASE_URL, key: SUPABASE_KEY, maxRoomBytes })
