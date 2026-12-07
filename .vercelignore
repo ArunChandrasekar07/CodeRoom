@@ -1,7 +1,7 @@
-runner
-server
-supabase
-tests
-scripts
-render.yaml
-docker-compose.yml
+/runner
+/server
+/supabase
+/tests
+/scripts
+/render.yaml
+/docker-compose.yml
