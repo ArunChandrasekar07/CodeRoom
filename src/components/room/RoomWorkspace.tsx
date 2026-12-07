@@ -134,49 +134,63 @@ export function RoomWorkspace({ roomId }: { roomId: string }) {
     if (!editor || !provider) return;
     let cancelled = false;
     let binding: { destroy: () => void } | null = null;
-    let seeded = false;
-    const ytext = ydoc.getText("code");
-    const seed = () => {
-      if (seeded || cancelled) return;
-      seeded = true;
-      if (ytext.length === 0) {
-        ydoc.transact(() => {
-          const l = isLanguageId(meta.get("language")) ? (meta.get("language") as LanguageId) : "javascript";
-          if (!meta.get("language")) meta.set("language", l);
-          ytext.insert(0, getStarter(typeof meta.get("problemId") === "string" ? (meta.get("problemId") as string) : null, l));
-        });
-      }
-    };
     import("y-monaco").then(({ MonacoBinding }) => {
       const model = editor.getModel();
       if (cancelled || !model) return;
-      binding = new MonacoBinding(ytext, model, new Set([editor]), provider.awareness);
-      if (provider.synced) seed();
-      else provider.once("sync", seed);
+      binding = new MonacoBinding(ydoc.getText("code"), model, new Set([editor]), provider.awareness);
     });
     return () => {
       cancelled = true;
-      provider.off("sync", seed);
       binding?.destroy();
     };
-  }, [editor, provider, ydoc, meta]);
+  }, [editor, provider, ydoc]);
 
-  /** Swap the template only if nobody has started writing. */
-  const applyTemplate = useCallback(
-    (nextProblem: string | null, nextLang: LanguageId) => {
+  // Starter-code ownership. Only ONE client (the lowest id among present peers) ever writes a starter template,
+  // so two people switching problem/language at the same moment can't interleave two starters into one file.
+  // A starter is only replaced while the text is still an untouched starter; real edits are never overwritten.
+  useEffect(() => {
+    if (!provider) return;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const reconcile = () => {
+      if (!provider.synced) return;
+      const ids: number[] = [];
+      provider.awareness.getStates().forEach((_, id) => ids.push(id));
+      if (ids.length && Math.min(...ids) !== ydoc.clientID) return;
       const ytext = ydoc.getText("code");
-      if (isUntouchedStarter(ytext.toString())) {
-        ytext.delete(0, ytext.length);
-        ytext.insert(0, getStarter(nextProblem, nextLang));
+      const want = getStarter(
+        typeof meta.get("problemId") === "string" ? (meta.get("problemId") as string) : null,
+        isLanguageId(meta.get("language")) ? (meta.get("language") as LanguageId) : "javascript"
+      );
+      const cur = ytext.toString();
+      if (cur === want) return;
+      if (cur.length === 0 || isUntouchedStarter(cur)) {
+        ydoc.transact(() => {
+          if (!meta.get("language")) meta.set("language", "javascript");
+          ytext.delete(0, ytext.length);
+          ytext.insert(0, want);
+        });
       }
-    },
-    [ydoc]
-  );
+    };
+    // Wait briefly after any change so awareness has settled and simultaneous switches collapse to the final choice.
+    const schedule = () => {
+      clearTimeout(timer);
+      timer = setTimeout(reconcile, 500);
+    };
+    meta.observe(schedule);
+    provider.awareness.on("change", schedule);
+    provider.on("sync", schedule);
+    schedule();
+    return () => {
+      clearTimeout(timer);
+      meta.unobserve(schedule);
+      provider.awareness.off("change", schedule);
+      provider.off("sync", schedule);
+    };
+  }, [provider, ydoc, meta]);
 
   const changeLanguage = (id: LanguageId) => {
     ydoc.transact(() => {
       meta.set("language", id);
-      applyTemplate(problemId, id);
       events.push([{ t: Date.now(), type: "language", language: id }]);
     });
   };
@@ -186,7 +200,6 @@ export function RoomWorkspace({ roomId }: { roomId: string }) {
     ydoc.transact(() => {
       if (next) meta.set("problemId", next);
       else meta.delete("problemId");
-      applyTemplate(next, language);
       events.push([{ t: Date.now(), type: "problem", problemId: next }]);
     });
     setTab(next ? "problem" : "console");
