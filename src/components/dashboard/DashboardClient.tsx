@@ -3,7 +3,8 @@
 import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { Check, Copy, Film, LogOut, Plus, Trash2, Video } from "lucide-react";
+import { Check, Copy, Film, LogOut, Pencil, Plus, Trash2, Video } from "lucide-react";
+import { RECOMMENDATIONS, parseScorecard } from "@/lib/scorecard";
 import { Logo } from "@/components/Logo";
 import { useAuth } from "@/components/auth/AuthProvider";
 import { generateRoomId } from "@/lib/room";
@@ -30,6 +31,9 @@ export function DashboardClient() {
   const [error, setError] = useState("");
   const [title, setTitle] = useState("");
   const [candidate, setCandidate] = useState("");
+  const [duration, setDuration] = useState("");
+  const [editing, setEditing] = useState<{ room: string; title: string; candidate: string; duration: string } | null>(null);
+  const [savingEdit, setSavingEdit] = useState(false);
   const [creating, setCreating] = useState(false);
   const [copied, setCopied] = useState<string | null>(null);
   const [confirmDelete, setConfirmDelete] = useState<string | null>(null);
@@ -63,13 +67,27 @@ export function DashboardClient() {
     const room = generateRoomId();
     const { error: err } = await sb
       .from("interviews")
-      .insert({ room, title: title.trim() || "Untitled interview", candidate: candidate.trim() || null });
+      .insert({ room, title: title.trim() || "Untitled interview", candidate: candidate.trim() || null, duration_min: duration ? Number(duration) : null });
     if (err) {
       setError("Could not create the interview. " + err.message);
       setCreating(false);
       return;
     }
     router.push(`/room/${room}`);
+  };
+
+  const saveEdit = async () => {
+    const sb = getSupabase();
+    if (!sb || !editing) return;
+    setSavingEdit(true);
+    const { error: err } = await sb
+      .from("interviews")
+      .update({ title: editing.title.trim() || "Untitled interview", candidate: editing.candidate.trim() || null, duration_min: editing.duration ? Number(editing.duration) : null })
+      .eq("room", editing.room);
+    setSavingEdit(false);
+    if (err) return setError("Could not save the changes. " + err.message);
+    setEditing(null);
+    void load();
   };
 
   const copyLink = async (room: string) => {
@@ -148,6 +166,15 @@ export function DashboardClient() {
             className="h-11 w-full rounded-lg border border-line bg-bg px-3 text-sm text-white placeholder:text-subtle focus:border-brand/60 focus:outline-none focus:ring-2 focus:ring-brand/30"
           />
         </label>
+        <label>
+          <span className="mb-1 block text-xs text-muted">Time limit</span>
+          <select value={duration} onChange={(e) => setDuration(e.target.value)} className="h-11 w-full rounded-lg border border-line bg-bg px-3 text-sm text-white focus:border-brand/60 focus:outline-none sm:w-32">
+            <option value="">None</option>
+            {[30, 45, 60, 90].map((m) => (
+              <option key={m} value={m}>{m} min</option>
+            ))}
+          </select>
+        </label>
         <button type="submit" disabled={creating} className="btn-primary h-11">
           <Plus size={16} /> {creating ? "Creating…" : "New interview"}
         </button>
@@ -171,7 +198,36 @@ export function DashboardClient() {
           {rows?.map((r) => (
             <li key={r.id} className="card flex flex-col gap-3 p-4 sm:flex-row sm:items-center sm:justify-between">
               <div className="min-w-0">
-                <p className="truncate font-medium text-white">{r.title}</p>
+                {editing?.room === r.room ? (
+                  <div className="flex flex-wrap items-end gap-2">
+                    <input aria-label="Title" value={editing.title} maxLength={120} onChange={(e) => setEditing({ ...editing, title: e.target.value })} className="h-9 min-w-0 flex-1 rounded-md border border-line bg-bg px-2.5 text-sm text-white focus:border-brand/60 focus:outline-none" />
+                    <input aria-label="Candidate" value={editing.candidate} maxLength={80} placeholder="Candidate" onChange={(e) => setEditing({ ...editing, candidate: e.target.value })} className="h-9 min-w-0 flex-1 rounded-md border border-line bg-bg px-2.5 text-sm text-white placeholder:text-subtle focus:border-brand/60 focus:outline-none" />
+                    <select aria-label="Time limit" value={editing.duration} onChange={(e) => setEditing({ ...editing, duration: e.target.value })} className="h-9 rounded-md border border-line bg-bg px-2 text-sm text-white focus:outline-none">
+                      <option value="">No limit</option>
+                      {[30, 45, 60, 90].map((m) => (
+                        <option key={m} value={m}>{m} min</option>
+                      ))}
+                    </select>
+                    <button onClick={() => void saveEdit()} disabled={savingEdit} className="btn-primary !py-1.5 text-xs">{savingEdit ? "Saving…" : "Save"}</button>
+                    <button onClick={() => setEditing(null)} className="btn-ghost !py-1.5 text-xs">Cancel</button>
+                  </div>
+                ) : (
+                  <p className="flex items-center gap-2 truncate font-medium text-white">
+                    <span className="truncate">{r.title}</span>
+                    <button
+                      onClick={() => setEditing({ room: r.room, title: r.title, candidate: r.candidate ?? "", duration: r.duration_min ? String(r.duration_min) : "" })}
+                      className="text-subtle hover:text-white"
+                      aria-label={`Edit ${r.title}`}
+                    >
+                      <Pencil size={13} />
+                    </button>
+                    <span className={`shrink-0 rounded-full border px-2 py-0.5 text-[11px] font-normal ${r.ended_at ? "border-line text-muted" : "border-accent/30 text-accent"}`}>{r.ended_at ? "Ended" : "Open"}</span>
+                    {(() => {
+                      const rec = RECOMMENDATIONS.find((x) => x.id === parseScorecard(r.scorecard).recommendation);
+                      return rec ? <span className="shrink-0 rounded-full border border-brand/40 px-2 py-0.5 text-[11px] font-normal text-brand">{rec.label}</span> : null;
+                    })()}
+                  </p>
+                )}
                 <p className="mt-0.5 truncate text-xs text-muted">
                   {r.candidate ? `${r.candidate} · ` : ""}
                   {fmtDate(r.created_at)} · <span className="font-mono">{r.room}</span>

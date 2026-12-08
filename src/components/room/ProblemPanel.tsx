@@ -2,14 +2,32 @@ import type { Problem } from "@/lib/problems";
 
 const tone = { Easy: "text-accent border-accent/30 bg-accent/10", Medium: "text-amber-300 border-amber-300/30 bg-amber-300/10" };
 
-export function ProblemPanel({ problem }: { problem: Problem | null }) {
+export interface CustomProblem {
+  title: string;
+  statement: string;
+  input: string;
+  output: string;
+}
+
+export function ProblemPanel({ problem, custom }: { problem: Problem | null; custom?: CustomProblem | null }) {
+  if (!problem && custom) {
+    return (
+      <div className="space-y-5 p-5 text-sm leading-6 text-slate-300">
+        <h2 className="text-lg font-semibold text-white">{custom.title}</h2>
+        <p className="whitespace-pre-wrap">{custom.statement}</p>
+        {custom.input && <Block title="Input">{custom.input}</Block>}
+        {custom.output && <Block title="Output">{custom.output}</Block>}
+        <p className="text-xs text-subtle">Custom problem from the interviewer. Run your code from the Console tab.</p>
+      </div>
+    );
+  }
   if (!problem) {
     return (
       <div className="p-5 text-sm leading-6 text-muted">
         <p className="font-medium text-white">Free-coding mode</p>
         <p className="mt-2">
-          Pick a problem in the toolbar to share a statement and enable hidden-test grading. Anyone in the room can run code with
-          custom input from the Console tab.
+          The interviewer can pick a problem in the toolbar to share a statement and enable hidden-test grading. Anyone in the room
+          can run code with custom input from the Console tab.
         </p>
       </div>
     );

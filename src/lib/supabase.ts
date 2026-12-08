@@ -26,6 +26,10 @@ export interface InterviewRecord {
   created_at: string;
   report: unknown;
   report_at: string | null;
+  ended_at?: string | null;
+  duration_min?: number | null;
+  scorecard?: unknown;
+  share_token?: string | null;
 }
 
 /** Only allow same-site relative redirects after login. */

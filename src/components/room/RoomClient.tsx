@@ -1,6 +1,7 @@
 "use client";
 
 import dynamic from "next/dynamic";
+import type { RoomWorkspaceProps } from "./RoomWorkspace";
 
 const RoomWorkspace = dynamic(() => import("./RoomWorkspace").then((m) => m.RoomWorkspace), {
   ssr: false,
@@ -11,6 +12,6 @@ const RoomWorkspace = dynamic(() => import("./RoomWorkspace").then((m) => m.Room
   ),
 });
 
-export function RoomClient({ roomId }: { roomId: string }) {
-  return <RoomWorkspace roomId={roomId} />;
+export function RoomClient(props: RoomWorkspaceProps) {
+  return <RoomWorkspace {...props} />;
 }

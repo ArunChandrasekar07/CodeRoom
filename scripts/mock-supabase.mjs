@@ -90,7 +90,7 @@ export function createMock() {
           for (const it of items) {
             if (!/^[a-z0-9]{3}-[a-z0-9]{3}-[a-z0-9]{3}$/.test(it.room || "") || !it.title) return done(400, { message: "check constraint" });
             if (interviews.some((r) => r.room === it.room)) return done(409, { code: "23505", message: "duplicate key" });
-            interviews.push({ id: randomUUID(), owner_id: me, room: it.room, title: it.title, candidate: it.candidate ?? null, created_at: new Date(Date.now() + interviews.length).toISOString(), report: null, report_at: null, ended_at: null });
+            interviews.push({ id: randomUUID(), owner_id: me, room: it.room, title: it.title, candidate: it.candidate ?? null, duration_min: it.duration_min ?? null, created_at: new Date(Date.now() + interviews.length).toISOString(), report: null, report_at: null, ended_at: null });
           }
           return done(201);
         }

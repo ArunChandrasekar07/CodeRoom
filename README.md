@@ -175,3 +175,15 @@ MIT, see [LICENSE](LICENSE).
 Only interviewers sign in. A room exists only if an interviewer created it from the home page or dashboard (a row in `interviews`). Typing any other code in the valid format is rejected: the room page 404s, `/api/rooms/:id`, `/api/run`, `/api/grade` refuse it, and the sync server rejects the WebSocket. Candidates join anonymously with the invite link. Replays and reports are owner-only. This requires `SUPABASE_SERVICE_KEY` on Vercel and `SUPABASE_URL` + `SUPABASE_SERVICE_KEY` on the Render sync service.
 
 **Ending an interview:** the owner's room has an **End interview** button. It closes the room (candidates connected live become read-only, new joins see "This interview has ended", run/grade/WebSocket refuse). The owner keeps the replay and report and can **Reopen** it. If Supabase auth is configured but `SUPABASE_SERVICE_KEY` is missing, the web app fails closed (errors) instead of opening every room. Run the whole `supabase/schema.sql` again to add the `ended_at` column.
+
+## Interview tools
+
+- **Names and roles:** candidates enter their name once when they open the invite link; the interviewer joins under their account name. Avatars are labelled interviewer / candidate.
+- **Private notes and scorecard:** an owner-only Notes tab (ratings, recommendation, free text) autosaves to the interview row under owner-only row security. The candidate never receives it.
+- **Timer:** set a time limit (30/45/60/90 min) when creating or editing an interview, then press Start timer in the room. Everyone sees the clock; it turns amber and then red.
+- **Interviewer-only problem choice,** including a **custom problem** (title and statement shared with the candidate; grading is for the built-in problems only). This is enforced in the interface; the shared document itself is not a security boundary.
+- **Live notices** for the interviewer: candidate joined or left, and large pastes.
+- **Share a report:** on the replay page, create a revocable read-only link (`/r/<token>`) with the report and scorecard. Notes and code are never included.
+- **Edit later:** change title, candidate and time limit from the dashboard.
+
+Run the whole `supabase/schema.sql` again to add `duration_min`, `notes`, `scorecard` and `share_token`. The share page needs `SUPABASE_SERVICE_KEY` on Vercel.

@@ -28,6 +28,10 @@ create table if not exists public.interviews (
 );
 -- Added after the first release; safe to run on an existing project.
 alter table public.interviews add column if not exists ended_at timestamptz;
+alter table public.interviews add column if not exists duration_min int check (duration_min is null or duration_min between 5 and 240);
+alter table public.interviews add column if not exists notes text check (notes is null or char_length(notes) <= 10000);
+alter table public.interviews add column if not exists scorecard jsonb;
+alter table public.interviews add column if not exists share_token text unique check (share_token is null or share_token ~ '^[a-f0-9]{32}$');
 create index if not exists interviews_owner_created on public.interviews (owner_id, created_at desc);
 
 alter table public.interviews enable row level security;

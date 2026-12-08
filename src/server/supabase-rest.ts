@@ -38,6 +38,11 @@ export interface InterviewRow {
   created_at: string;
   report: unknown;
   report_at: string | null;
+  ended_at?: string | null;
+  duration_min?: number | null;
+  notes?: string | null;
+  scorecard?: unknown;
+  share_token?: string | null;
 }
 
 /** Returns the row only if the token's user owns it (RLS hides everyone else's rows). */
@@ -87,4 +92,30 @@ export async function deleteInterview(env: SupabaseEnv, token: string, room: str
     signal: timeout(),
   });
   return del.ok ? "deleted" : "unavailable";
+}
+
+const SHARE_RE = /^[a-f0-9]{32}$/;
+export const isShareToken = (t: string) => SHARE_RE.test(t);
+
+export interface SharedInterview {
+  title: string;
+  candidate: string | null;
+  created_at: string;
+  report: unknown;
+  report_at: string | null;
+  scorecard: unknown;
+}
+
+/** Public, read-only view of an interview by its share token. Service key, server side only. Never returns notes. */
+export async function getSharedInterview(env: SupabaseEnv, token: string, doFetch: F = fetch): Promise<SharedInterview | null> {
+  if (!env.serviceKey || !isShareToken(token)) return null;
+  const key = env.serviceKey;
+  const res = await doFetch(`${env.url}/rest/v1/interviews?share_token=eq.${token}&select=title,candidate,created_at,report,report_at,scorecard&limit=1`, {
+    headers: { apikey: key, ...(key.startsWith("eyJ") ? { authorization: `Bearer ${key}` } : {}) },
+    signal: timeout(),
+    cache: "no-store",
+  });
+  if (!res.ok) throw new Error(`supabase share read ${res.status}`);
+  const rows = (await res.json()) as SharedInterview[];
+  return rows[0] ?? null;
 }

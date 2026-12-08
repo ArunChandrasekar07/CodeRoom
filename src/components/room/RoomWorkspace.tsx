@@ -7,45 +7,55 @@ import Editor from "@monaco-editor/react";
 import type { editor as MonacoEditor } from "monaco-editor";
 import * as Y from "yjs";
 import { WebsocketProvider } from "y-websocket";
-import { Check, Copy, Film, LayoutDashboard, Lock, Power, Play, Send, Wifi, WifiOff } from "lucide-react";
+import { Check, Copy, Film, LayoutDashboard, Lock, Power, Timer, Play, Send, Wifi, WifiOff } from "lucide-react";
 import { Logo } from "@/components/Logo";
 import { useAuth } from "@/components/auth/AuthProvider";
 import { getSupabase } from "@/lib/supabase";
 import { EDITOR_FONT, defineTheme, setupMonaco } from "@/components/monaco";
 import { LANGUAGES, getLanguage, isLanguageId, type LanguageId } from "@/lib/languages";
 import { PROBLEMS, getProblem } from "@/lib/problems";
-import { randomIdentity } from "@/lib/room";
 import { runJavaScript } from "@/lib/runner";
 import { getStarter, isUntouchedStarter } from "@/lib/starters";
 import { isBusy, type Busy, type SharedGrade, type SharedRun } from "@/lib/shared";
 import type { Grade } from "@/server/judge";
-import { ProblemPanel } from "./ProblemPanel";
+import { ProblemPanel, type CustomProblem } from "./ProblemPanel";
+import { NotesPanel } from "./NotesPanel";
+import { formatClock } from "@/lib/scorecard";
 import { ConsolePanel, TestsPanel } from "./ResultPanels";
 
 setupMonaco();
 
 type Status = "connecting" | "connected" | "disconnected";
-type Tab = "problem" | "console" | "tests";
+type Tab = "problem" | "console" | "tests" | "notes";
 interface Peer {
   id: number;
   name: string;
   color: string;
+  role?: string;
   self: boolean;
 }
 
-const SYNC_URL = process.env.NEXT_PUBLIC_SYNC_URL || "ws://localhost:1234";
-
-function loadIdentity() {
-  try {
-    const raw = sessionStorage.getItem("coderoom:identity");
-    if (raw) return JSON.parse(raw) as { name: string; color: string };
-  } catch {}
-  const id = randomIdentity();
-  try {
-    sessionStorage.setItem("coderoom:identity", JSON.stringify(id));
-  } catch {}
-  return id;
+export interface RoomIdentity {
+  name: string;
+  color: string;
+  role: "interviewer" | "candidate";
 }
+export interface RoomDetails {
+  title: string;
+  candidate: string | null;
+  durationMin: number | null;
+}
+export interface RoomWorkspaceProps {
+  roomId: string;
+  identity: RoomIdentity;
+  /** Signed-in interviewer who created this room: sees notes, replay, end button. */
+  isOwner: boolean;
+  /** May choose the problem. The owner, or everyone when accounts are switched off (local dev). */
+  canControl: boolean;
+  details: RoomDetails | null;
+}
+
+const SYNC_URL = process.env.NEXT_PUBLIC_SYNC_URL || "ws://localhost:1234";
 
 function rememberRoom(roomId: string) {
   try {
@@ -55,28 +65,11 @@ function rememberRoom(roomId: string) {
   } catch {}
 }
 
-export function RoomWorkspace({ roomId }: { roomId: string }) {
-  const identity = useMemo(loadIdentity, []);
-  const { user } = useAuth();
-  const [isOwner, setIsOwner] = useState(false);
+export function RoomWorkspace({ roomId, identity: idProp, isOwner, canControl, details }: RoomWorkspaceProps) {
+  const identity = useMemo(() => idProp, [idProp.name, idProp.color, idProp.role]); // eslint-disable-line react-hooks/exhaustive-deps
   const router = useRouter();
   const [ended, setEnded] = useState(false);
   const [ending, setEnding] = useState(false);
-  useEffect(() => {
-    const sb = getSupabase();
-    if (!user || !sb) {
-      setIsOwner(false);
-      return;
-    }
-    let off = false;
-    // RLS only returns rows the signed-in user owns, so a hit means this user is the interviewer.
-    void sb.from("interviews").select("id").eq("room", roomId).maybeSingle().then(({ data }) => {
-      if (!off) setIsOwner(!!data);
-    });
-    return () => {
-      off = true;
-    };
-  }, [user, roomId]);
   const ydoc = useMemo(() => new Y.Doc(), []);
   const meta = useMemo(() => ydoc.getMap<unknown>("meta"), [ydoc]);
   const events = useMemo(() => ydoc.getArray<Record<string, unknown>>("events"), [ydoc]);
@@ -94,6 +87,11 @@ export function RoomWorkspace({ roomId }: { roomId: string }) {
   const [stdin, setStdin] = useState("");
   const [copied, setCopied] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
+  const [custom, setCustom] = useState<CustomProblem | null>(null);
+  const [customOpen, setCustomOpen] = useState(false);
+  const [startedAt, setStartedAt] = useState<number | null>(null);
+  const [limitMin, setLimitMin] = useState<number | null>(null);
+  const [now, setNow] = useState(() => Date.now());
   const [, tick] = useState(0);
 
   const problem = getProblem(problemId);
@@ -113,8 +111,8 @@ export function RoomWorkspace({ roomId }: { roomId: string }) {
     const syncPeers = () => {
       const list: Peer[] = [];
       p.awareness.getStates().forEach((state, clientId) => {
-        const u = (state as { user?: { name: string; color: string } }).user;
-        if (u) list.push({ id: clientId, name: u.name, color: u.color, self: clientId === ydoc.clientID });
+        const u = (state as { user?: { name: string; color: string; role?: string } }).user;
+        if (u) list.push({ id: clientId, name: u.name, color: u.color, role: u.role, self: clientId === ydoc.clientID });
       });
       setPeers(list);
       injectCursorStyles(list);
@@ -150,6 +148,70 @@ export function RoomWorkspace({ roomId }: { roomId: string }) {
     if (isOwner && status === "connected" && meta.get("ended")) meta.delete("ended");
   }, [isOwner, status, meta]);
 
+  // The owner publishes the time limit chosen when the room was created.
+  useEffect(() => {
+    if (!isOwner || status !== "connected" || !details) return;
+    const want = details.durationMin;
+    if (want && meta.get("limitMin") !== want) meta.set("limitMin", want);
+    if (!want && meta.get("limitMin") !== undefined) meta.delete("limitMin");
+  }, [isOwner, status, details, meta]);
+
+  // Timer: ticks once a second while running and the room is open.
+  useEffect(() => {
+    if (!startedAt || ended) return;
+    const t = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(t);
+  }, [startedAt, ended]);
+
+  const startTimer = () => meta.set("startedAt", Date.now());
+
+  // Candidates should see the statement when the interviewer picks or changes the problem.
+  const customKey = custom ? `${custom.title}|${custom.statement}` : "";
+  useEffect(() => {
+    if (!canControl && (problemId || customKey)) setTab("problem");
+  }, [problemId, customKey, canControl]);
+
+  // Interviewer-only live notices: who joined or left, and large pastes by the candidate.
+  const peersSeen = useRef<Map<number, string> | null>(null);
+  const pasteSeen = useRef<Map<number, number>>(new Map());
+  useEffect(() => {
+    if (!isOwner || !provider) return;
+    const check = () => {
+      const current = new Map<number, string>();
+      provider.awareness.getStates().forEach((st, id) => {
+        const u = (st as { user?: { name: string; role?: string } }).user;
+        if (u && id !== ydoc.clientID) current.set(id, u.name);
+        const paste = (st as { paste?: { n: number; at: number } }).paste;
+        if (paste && id !== ydoc.clientID && (pasteSeen.current.get(id) ?? 0) < paste.at) {
+          pasteSeen.current.set(id, paste.at);
+          if (u && peersSeen.current) showNotice(`${u.name} pasted ${paste.n} characters into the editor.`);
+        }
+      });
+      const prev = peersSeen.current;
+      if (prev) {
+        current.forEach((name, id) => !prev.has(id) && showNotice(`${name} joined the room.`));
+        prev.forEach((name, id) => !current.has(id) && showNotice(`${name} left the room.`));
+      }
+      peersSeen.current = current;
+    };
+    const t = setTimeout(check, 1500); // first snapshot, so people already inside are not announced
+    provider.awareness.on("change", check);
+    return () => {
+      clearTimeout(t);
+      provider.awareness.off("change", check);
+    };
+  }, [isOwner, provider, ydoc]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Candidates announce large pastes to the interviewer (ephemeral, never stored).
+  useEffect(() => {
+    if (!editor || !provider || isOwner) return;
+    const d = editor.onDidPaste((ev) => {
+      const n = editor.getModel()?.getValueInRange(ev.range).length ?? 0;
+      if (n >= 40) provider.awareness.setLocalStateField("paste", { n, at: Date.now() });
+    });
+    return () => d.dispose();
+  }, [editor, provider, isOwner]);
+
   const endInterview = async () => {
     const sb = getSupabase();
     if (!sb || !window.confirm("End this interview? The room closes for everyone. You can still view the replay and reopen it later.")) return;
@@ -178,6 +240,11 @@ export function RoomWorkspace({ roomId }: { roomId: string }) {
       setLastRun((meta.get("lastRun") as SharedRun) ?? null);
       setLastGrade((meta.get("lastGrade") as SharedGrade) ?? null);
       setBusy((meta.get("run") as Busy) ?? null);
+      setCustom(parseCustom(meta.get("customProblem")));
+      const st = meta.get("startedAt");
+      setStartedAt(typeof st === "number" ? st : null);
+      const lm = meta.get("limitMin");
+      setLimitMin(typeof lm === "number" && lm > 0 && lm <= 240 ? lm : null);
     };
     meta.observe(read);
     read();
@@ -258,13 +325,27 @@ export function RoomWorkspace({ roomId }: { roomId: string }) {
   };
 
   const changeProblem = (id: string) => {
+    if (!canControl) return;
+    if (id === "__custom") return setCustomOpen(true);
     const next = id === "" ? null : id;
     ydoc.transact(() => {
       if (next) meta.set("problemId", next);
       else meta.delete("problemId");
+      meta.delete("customProblem");
       events.push([{ t: Date.now(), type: "problem", problemId: next }]);
     });
     setTab(next ? "problem" : "console");
+  };
+
+  const saveCustom = (c: CustomProblem) => {
+    if (!canControl) return;
+    ydoc.transact(() => {
+      meta.delete("problemId");
+      meta.set("customProblem", c);
+      events.push([{ t: Date.now(), type: "problem", problemId: null, custom: c.title }]);
+    });
+    setCustomOpen(false);
+    setTab("problem");
   };
 
   const setBusyFlag = (kind: "run" | "grade" | null) =>
@@ -401,6 +482,7 @@ export function RoomWorkspace({ roomId }: { roomId: string }) {
     { id: "problem", label: "Problem" },
     { id: "console", label: "Console" },
     { id: "tests", label: "Tests" },
+    ...(isOwner ? [{ id: "notes" as Tab, label: "Notes" }] : []),
   ];
 
   return (
@@ -427,11 +509,14 @@ export function RoomWorkspace({ roomId }: { roomId: string }) {
               </>
             )}
           </div>
+          {(startedAt || isOwner) && (
+            <TimerChip startedAt={startedAt} now={now} limitMin={limitMin} canStart={isOwner && !ended} onStart={startTimer} />
+          )}
           <div className="flex -space-x-2" aria-label={`${peers.length} participant${peers.length === 1 ? "" : "s"}`}>
             {peers.map((p) => (
               <span
                 key={p.id}
-                title={p.self ? `${p.name} (you)` : p.name}
+                title={`${p.name}${p.role === "interviewer" ? " (interviewer)" : p.role === "candidate" ? " (candidate)" : ""}${p.self ? " (you)" : ""}`}
                 style={{ background: p.color }}
                 className="grid h-7 w-7 place-items-center rounded-full border-2 border-surface text-[11px] font-bold text-bg"
               >
@@ -471,20 +556,27 @@ export function RoomWorkspace({ roomId }: { roomId: string }) {
           <label htmlFor="problem" className="sr-only">
             Problem
           </label>
-          <select
-            id="problem"
-            disabled={ended}
-            value={problemId ?? ""}
-            onChange={(e) => changeProblem(e.target.value)}
-            className="max-w-[11rem] truncate rounded-md border border-line bg-surface px-2.5 py-1.5 text-xs text-slate-200 focus:border-brand/60 focus:outline-none sm:max-w-none"
-          >
-            <option value="">Free coding</option>
-            {PROBLEMS.map((p) => (
-              <option key={p.id} value={p.id}>
-                {p.title} ({p.difficulty})
-              </option>
-            ))}
-          </select>
+          {canControl ? (
+            <select
+              id="problem"
+              disabled={ended}
+              value={custom && !problemId ? "__custom" : problemId ?? ""}
+              onChange={(e) => changeProblem(e.target.value)}
+              className="max-w-[11rem] truncate rounded-md border border-line bg-surface px-2.5 py-1.5 text-xs text-slate-200 focus:border-brand/60 focus:outline-none sm:max-w-none"
+            >
+              <option value="">Free coding</option>
+              {PROBLEMS.map((p) => (
+                <option key={p.id} value={p.id}>
+                  {p.title} ({p.difficulty})
+                </option>
+              ))}
+              <option value="__custom">{custom && !problemId ? `Custom: ${custom.title}` : "Custom problem…"}</option>
+            </select>
+          ) : (
+            <span className="max-w-[14rem] truncate rounded-md border border-line bg-surface px-2.5 py-1.5 text-xs text-slate-300" title="The interviewer chooses the problem">
+              {problem ? `${problem.title} (${problem.difficulty})` : custom ? custom.title : "Waiting for the interviewer to pick a problem"}
+            </span>
+          )}
           <label htmlFor="lang" className="sr-only">
             Language
           </label>
@@ -564,14 +656,81 @@ export function RoomWorkspace({ roomId }: { roomId: string }) {
             ))}
           </div>
           <div className="min-h-0 flex-1">
-            {tab === "problem" && <div className="h-full overflow-auto"><ProblemPanel problem={problem ?? null} /></div>}
+            {tab === "problem" && <div className="h-full overflow-auto"><ProblemPanel problem={problem ?? null} custom={custom} /></div>}
             {tab === "console" && <ConsolePanel run={lastRun} stdin={stdin} onStdin={setStdin} running={busyNow && busy?.kind === "run"} />}
+            {tab === "notes" && isOwner && <NotesPanel roomId={roomId} initial={details} />}
             {tab === "tests" && <TestsPanel result={lastGrade} grading={busyNow && busy?.kind === "grade"} />}
           </div>
         </aside>
       </div>
+      {customOpen && canControl && <CustomProblemDialog initial={custom} onCancel={() => setCustomOpen(false)} onSave={saveCustom} />}
     </div>
   );
+}
+
+function TimerChip({ startedAt, now, limitMin, canStart, onStart }: { startedAt: number | null; now: number; limitMin: number | null; canStart: boolean; onStart: () => void }) {
+  if (!startedAt) {
+    return canStart ? (
+      <button onClick={onStart} className="btn-ghost !py-1.5 text-xs" title={limitMin ? `Start the ${limitMin} minute timer` : "Start the interview timer"}>
+        <Timer size={14} /> Start timer
+      </button>
+    ) : null;
+  }
+  const elapsed = Math.max(0, now - startedAt);
+  const limit = limitMin ? limitMin * 60_000 : null;
+  const over = limit !== null && elapsed >= limit;
+  const warn = limit !== null && !over && elapsed >= limit * 0.9;
+  const tone = over ? "border-rose-400/40 text-rose-300" : warn ? "border-amber-300/40 text-amber-200" : "border-line text-slate-200";
+  return (
+    <span className={`flex items-center gap-1.5 rounded-md border bg-bg px-2.5 py-1 font-mono text-xs ${tone}`} role="timer" title={over ? "Time limit reached" : "Elapsed time"}>
+      <Timer size={13} /> {formatClock(elapsed)}
+      {limit !== null && <span className="text-subtle">/ {formatClock(limit)}</span>}
+      {over && <span className="ml-1 font-semibold">Time&apos;s up</span>}
+    </span>
+  );
+}
+
+function CustomProblemDialog({ initial, onCancel, onSave }: { initial: CustomProblem | null; onCancel: () => void; onSave: (c: CustomProblem) => void }) {
+  const [title, setTitle] = useState(initial?.title ?? "");
+  const [statement, setStatement] = useState(initial?.statement ?? "");
+  const [input, setInput] = useState(initial?.input ?? "");
+  const [output, setOutput] = useState(initial?.output ?? "");
+  const ok = title.trim().length > 0 && statement.trim().length > 0;
+  const field = "w-full rounded-lg border border-line bg-bg px-3 py-2 text-sm text-white placeholder:text-subtle focus:border-brand/60 focus:outline-none focus:ring-2 focus:ring-brand/30";
+  return (
+    <div className="fixed inset-0 z-50 grid place-items-center bg-black/60 p-4" role="dialog" aria-modal="true" aria-label="Custom problem">
+      <form
+        className="card w-full max-w-lg space-y-3 p-5"
+        onSubmit={(e) => {
+          e.preventDefault();
+          if (ok) onSave({ title: title.trim().slice(0, 100), statement: statement.trim().slice(0, 4000), input: input.trim().slice(0, 1000), output: output.trim().slice(0, 1000) });
+        }}
+      >
+        <h2 className="text-lg font-semibold text-white">Custom problem</h2>
+        <p className="text-xs text-muted">Your own question. Candidates can run code with custom input; automatic grading is only available for the built-in problems.</p>
+        <input className={field} value={title} onChange={(e) => setTitle(e.target.value)} maxLength={100} placeholder="Title, for example: Design an LRU cache" autoFocus />
+        <textarea className={`${field} h-32 resize-y`} value={statement} onChange={(e) => setStatement(e.target.value)} maxLength={4000} placeholder="Problem statement" />
+        <textarea className={`${field} h-16 resize-y`} value={input} onChange={(e) => setInput(e.target.value)} maxLength={1000} placeholder="Input format (optional)" />
+        <textarea className={`${field} h-16 resize-y`} value={output} onChange={(e) => setOutput(e.target.value)} maxLength={1000} placeholder="Expected output (optional)" />
+        <div className="flex justify-end gap-2">
+          <button type="button" onClick={onCancel} className="btn-ghost text-xs">Cancel</button>
+          <button type="submit" disabled={!ok} className="btn-primary text-xs">Share with candidate</button>
+        </div>
+      </form>
+    </div>
+  );
+}
+
+function parseCustom(v: unknown): CustomProblem | null {
+  if (!v || typeof v !== "object") return null;
+  const o = v as Record<string, unknown>;
+  if (typeof o.title !== "string" || typeof o.statement !== "string" || !o.title || !o.statement) return null;
+  return {
+    title: o.title.slice(0, 100),
+    statement: o.statement.slice(0, 4000),
+    input: typeof o.input === "string" ? o.input.slice(0, 1000) : "",
+    output: typeof o.output === "string" ? o.output.slice(0, 1000) : "",
+  };
 }
 
 function injectCursorStyles(peers: Peer[]) {

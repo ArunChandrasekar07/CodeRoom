@@ -6,6 +6,9 @@ import Editor from "@monaco-editor/react";
 import * as Y from "yjs";
 import { ArrowLeft, Pause, Play, Sparkles } from "lucide-react";
 import { Logo } from "@/components/Logo";
+import { ReportView } from "@/components/report/ReportView";
+import { ScoreSummary } from "@/components/report/ScoreSummary";
+import { newShareToken, parseScorecard, type Scorecard, emptyScorecard } from "@/lib/scorecard";
 import { useAuth } from "@/components/auth/AuthProvider";
 import { getSupabase } from "@/lib/supabase";
 import { EDITOR_FONT, defineTheme, setupMonaco } from "@/components/monaco";
@@ -44,6 +47,10 @@ export function ReplayView({ roomId }: { roomId: string }) {
   const [reporting, setReporting] = useState(false);
   const [reportError, setReportError] = useState<string | null>(null);
   const { token, user, loading: authLoading, enabled: authEnabled } = useAuth();
+  const [card, setCard] = useState<Scorecard>(emptyScorecard());
+  const [shareToken, setShareToken] = useState<string | null>(null);
+  const [shareBusy, setShareBusy] = useState(false);
+  const [shareCopied, setShareCopied] = useState(false);
   const [saved, setSaved] = useState<{ title: string; at: string | null; ended: boolean } | null>(null);
 
   // If the signed-in user owns this interview, show its title and any report saved earlier.
@@ -52,13 +59,15 @@ export function ReplayView({ roomId }: { roomId: string }) {
     if (!sb || !user) return;
     let off = false;
     sb.from("interviews")
-      .select("title,report,report_at,ended_at")
+      .select("title,report,report_at,ended_at,scorecard,share_token")
       .eq("room", roomId)
       .maybeSingle()
       .then(({ data }) => {
         if (off || !data) return;
         setSaved({ title: data.title as string, at: (data.report_at as string | null) ?? null, ended: Boolean(data.ended_at) });
         if (data.report) setReport(data.report as Report);
+        setCard(parseScorecard(data.scorecard));
+        setShareToken((data.share_token as string | null) ?? null);
       });
     return () => {
       off = true;
@@ -160,6 +169,25 @@ export function ReplayView({ roomId }: { roomId: string }) {
   const togglePlay = () => {
     if (!playing && pos >= duration) setPos(0);
     setPlaying((p) => !p);
+  };
+
+  const setSharing = async (on: boolean) => {
+    const sb = getSupabase();
+    if (!sb) return;
+    setShareBusy(true);
+    const next = on ? newShareToken() : null;
+    const { error: err } = await sb.from("interviews").update({ share_token: next }).eq("room", roomId);
+    setShareBusy(false);
+    if (err) return setReportError("Could not update sharing. " + err.message);
+    setShareToken(next);
+  };
+  const shareUrl = shareToken && typeof window !== "undefined" ? `${window.location.origin}/r/${shareToken}` : "";
+  const copyShare = async () => {
+    try {
+      await navigator.clipboard.writeText(shareUrl);
+      setShareCopied(true);
+      setTimeout(() => setShareCopied(false), 1800);
+    } catch {}
   };
 
   const generate = async () => {
@@ -302,7 +330,29 @@ export function ReplayView({ roomId }: { roomId: string }) {
               </p>
             )}
             {reportError && <p className="text-rose-400" role="alert">{reportError}</p>}
+            <div className="mb-5">
+              <ScoreSummary card={card} />
+            </div>
             {report && <ReportView report={report} />}
+            {report && saved && (
+              <div className="mt-4 rounded-lg border border-line bg-surface/60 p-3 text-xs">
+                {shareToken ? (
+                  <div className="space-y-2">
+                    <p className="text-muted">Anyone with this link can read the report and scorecard (not your notes or the code). Stop sharing to disable it.</p>
+                    <input readOnly value={shareUrl} onFocus={(e) => e.currentTarget.select()} aria-label="Share link" className="w-full rounded-md border border-line bg-bg px-2 py-1.5 font-mono text-[11px] text-slate-200" />
+                    <div className="flex gap-2">
+                      <button onClick={() => void copyShare()} className="btn-primary !py-1.5 text-xs">{shareCopied ? "Copied" : "Copy link"}</button>
+                      <button onClick={() => void setSharing(false)} disabled={shareBusy} className="btn-ghost !py-1.5 text-xs">Stop sharing</button>
+                    </div>
+                  </div>
+                ) : (
+                  <div className="flex items-center justify-between gap-3">
+                    <span className="text-muted">Need to show this to a hiring manager?</span>
+                    <button onClick={() => void setSharing(true)} disabled={shareBusy} className="btn-ghost !py-1.5 text-xs">Create share link</button>
+                  </div>
+                )}
+              </div>
+            )}
             {report && (
               <p className="mt-3 text-xs text-subtle">
                 {saved?.at
@@ -318,63 +368,3 @@ export function ReplayView({ roomId }: { roomId: string }) {
     </div>
   );
 }
-
-function ReportView({ report: r }: { report: Report }) {
-  const f = r.facts;
-  return (
-    <div className="space-y-5">
-      <div className="flex items-center justify-between">
-        <h2 className="text-lg font-semibold text-white">Session report</h2>
-        <span className="rounded-full border border-line px-2 py-0.5 font-mono text-[11px] text-muted">
-          {r.source === "heuristic" ? "rule-based" : `AI · ${r.source}`}
-        </span>
-      </div>
-      {r.note && <p className="text-xs text-amber-300">{r.note}</p>}
-      <dl className="grid grid-cols-2 gap-2 font-mono text-xs">
-        {[
-          ["Problem", f.problemTitle ?? "Free coding"],
-          ["Solved", f.solved ? `Yes (min ${f.firstSolvedMinute})` : "No"],
-          ["Duration", `${f.durationMin} min (${f.activeMin} active)`],
-          ["Runs / submits", `${f.runs} / ${f.attempts.length}`],
-          ["Large pastes", String(f.largeInserts)],
-          ["Final = verified", f.finalCodeIsVerifiedSolution ? "Yes" : "No"],
-        ].map(([k, v]) => (
-          <div key={k} className="rounded-lg border border-line bg-surface/60 p-2">
-            <dt className="text-subtle">{k}</dt>
-            <dd className="mt-0.5 text-slate-200">{v}</dd>
-          </div>
-        ))}
-      </dl>
-      {f.unverifiedGradeClaims > 0 && (
-        <p className="text-xs text-amber-300">{f.unverifiedGradeClaims} grade record(s) failed signature verification and were ignored.</p>
-      )}
-      <Section title="Summary">{r.summary}</Section>
-      <Section title="Approach">{r.approach}</Section>
-      <Section title="Complexity">{r.complexity}</Section>
-      <Section title="Code quality">{r.codeQuality}</Section>
-      <List title="Strengths" items={r.strengths} />
-      <List title="Areas to probe" items={r.areasToProbe} />
-      <p className="border-t border-line pt-3 text-xs text-subtle">{r.disclaimer}</p>
-    </div>
-  );
-}
-
-const Section = ({ title, children }: { title: string; children: React.ReactNode }) =>
-  children ? (
-    <div>
-      <h3 className="mb-1 font-mono text-[11px] uppercase tracking-widest text-subtle">{title}</h3>
-      <p>{children}</p>
-    </div>
-  ) : null;
-
-const List = ({ title, items }: { title: string; items: string[] }) =>
-  items.length ? (
-    <div>
-      <h3 className="mb-1 font-mono text-[11px] uppercase tracking-widest text-subtle">{title}</h3>
-      <ul className="list-disc space-y-1 pl-5">
-        {items.map((s, i) => (
-          <li key={i}>{s}</li>
-        ))}
-      </ul>
-    </div>
-  ) : null;

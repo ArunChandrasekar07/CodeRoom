@@ -3,7 +3,7 @@ import type { Metadata } from "next";
 import { isValidRoomId } from "@/lib/room";
 import { roomState } from "@/server/rooms";
 import { EndedRoom } from "@/components/room/EndedRoom";
-import { RoomClient } from "@/components/room/RoomClient";
+import { RoomEntry } from "@/components/room/RoomEntry";
 
 export const metadata: Metadata = {
   title: "Interview room",
@@ -21,5 +21,5 @@ export default async function RoomPage({ params }: { params: Promise<{ id: strin
   const state = await roomState(id);
   if (state === "missing") notFound();
   if (state === "ended") return <EndedRoom roomId={id} />;
-  return <RoomClient roomId={id} />;
+  return <RoomEntry roomId={id} />;
 }
