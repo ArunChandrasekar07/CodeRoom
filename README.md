@@ -169,3 +169,7 @@ tests/             Node test runner suites
 ## License
 
 MIT, see [LICENSE](LICENSE).
+
+## Room access model
+
+Only interviewers sign in. A room exists only if an interviewer created it from the home page or dashboard (a row in `interviews`). Typing any other code in the valid format is rejected: the room page 404s, `/api/rooms/:id`, `/api/run`, `/api/grade` refuse it, and the sync server rejects the WebSocket. Candidates join anonymously with the invite link. Replays and reports are owner-only. This requires `SUPABASE_SERVICE_KEY` on Vercel and `SUPABASE_URL` + `SUPABASE_SERVICE_KEY` on the Render sync service.

@@ -4,6 +4,7 @@ import { isValidRoomId } from "@/lib/room";
 import { gradeSubmission, hasTests } from "@/server/grader";
 import { clientIp, rateLimit } from "@/server/ratelimit";
 import { hashCode, signGrade } from "@/server/signing";
+import { gateEnabled, roomExists } from "@/server/rooms";
 import { fail, handleError, json, readJson } from "@/server/http";
 
 export const runtime = "nodejs";
@@ -23,6 +24,7 @@ export async function POST(req: Request) {
   if (typeof roomId !== "string" || !isValidRoomId(roomId)) return fail(400, "Invalid room.");
 
   try {
+    if (gateEnabled() && !(await roomExists(roomId))) return fail(404, "This interview room does not exist.");
     const grade = await gradeSubmission(problem.id, language, code);
     const ts = Date.now();
     const codeHash = hashCode(code);

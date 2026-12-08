@@ -216,3 +216,32 @@ test("health endpoint responds", async () => {
     assert.equal((await res.json()).ok, true);
   });
 });
+
+test("gate: unknown rooms are rejected, owner-only replay", async () => {
+  const { createMock, ANON, SERVICE } = await import("../scripts/mock-supabase.mjs");
+  const m = createMock();
+  await new Promise((r) => m.srv.listen(0, "127.0.0.1", r));
+  const sbUrl = `http://127.0.0.1:${m.srv.address().port}`;
+  const port = 19000 + Math.floor(Math.random() * 500);
+  const srv = await startServer(port, { SUPABASE_URL: sbUrl, SUPABASE_SERVICE_KEY: SERVICE });
+  try {
+    const sign = async (email) => {
+      await fetch(`${sbUrl}/auth/v1/signup`, { method: "POST", headers: { apikey: ANON, "content-type": "application/json" }, body: JSON.stringify({ email, password: "password123" }) });
+      const r = await fetch(`${sbUrl}/auth/v1/token?grant_type=password`, { method: "POST", headers: { apikey: ANON, "content-type": "application/json" }, body: JSON.stringify({ email, password: "password123" }) });
+      return (await r.json()).access_token;
+    };
+    const tA = await sign("a@x.com"), tB = await sign("b@x.com");
+    const ins = await fetch(`${sbUrl}/rest/v1/interviews`, { method: "POST", headers: { apikey: ANON, authorization: `Bearer ${tA}`, "content-type": "application/json" }, body: JSON.stringify({ room: "aaa-bbb-ccc", title: "t" }) });
+    assert.equal(ins.status, 201);
+    const open = (room) => new Promise((resolve) => { const w = new WebSocket(`ws://127.0.0.1:${port}/coderoom-${room}`); w.on("open", () => (w.close(), resolve("open"))); w.on("error", () => resolve("rejected")); w.on("unexpected-response", (_, res) => resolve(res.statusCode)); });
+    assert.equal(await open("aaa-bbb-ccc"), "open");
+    assert.equal(await open("zzz-yyy-xxx"), 404);
+    const rp = (room, t) => fetch(`http://127.0.0.1:${port}/replay/${room}`, { headers: t ? { authorization: `Bearer ${t}` } : {} });
+    assert.equal((await rp("aaa-bbb-ccc")).status, 401);
+    assert.equal((await rp("aaa-bbb-ccc", tB)).status, 403);
+    assert.notEqual((await rp("aaa-bbb-ccc", tA)).status, 403);
+  } finally {
+    await stop(srv);
+    m.srv.close();
+  }
+});

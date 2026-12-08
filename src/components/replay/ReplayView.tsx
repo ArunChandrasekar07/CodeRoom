@@ -43,7 +43,7 @@ export function ReplayView({ roomId }: { roomId: string }) {
   const [report, setReport] = useState<Report | null>(null);
   const [reporting, setReporting] = useState(false);
   const [reportError, setReportError] = useState<string | null>(null);
-  const { token, user } = useAuth();
+  const { token, user, loading: authLoading, enabled: authEnabled } = useAuth();
   const [saved, setSaved] = useState<{ title: string; at: string | null } | null>(null);
 
   // If the signed-in user owns this interview, show its title and any report saved earlier.
@@ -66,10 +66,13 @@ export function ReplayView({ roomId }: { roomId: string }) {
   }, [user, roomId]);
 
   useEffect(() => {
+    if (authEnabled && authLoading) return;
     let off = false;
     (async () => {
       try {
-        const res = await fetch(`${SYNC_HTTP}/replay/${roomId}`, { cache: "no-store" });
+        const res = await fetch(`${SYNC_HTTP}/replay/${roomId}`, { cache: "no-store", headers: token ? { authorization: `Bearer ${token}` } : {} });
+        if (res.status === 401) throw new Error("Sign in as the interviewer to view this replay.");
+        if (res.status === 403) throw new Error("Only the interviewer who created this interview can view its replay.");
         if (res.status === 404) throw new Error("No recording exists for this room yet. Code something in it first.");
         if (!res.ok) throw new Error(`Could not load the recording (${res.status}).`);
         const data = (await res.json()) as { updates: { t: number; u: string }[]; truncated?: boolean };
@@ -83,7 +86,7 @@ export function ReplayView({ roomId }: { roomId: string }) {
     return () => {
       off = true;
     };
-  }, [roomId]);
+  }, [roomId, token, authEnabled, authLoading]);
 
   const start = recs?.[0]?.t ?? 0;
   const duration = recs && recs.length ? Math.max(1, recs[recs.length - 1].t - start) : 1;
@@ -189,8 +192,11 @@ export function ReplayView({ roomId }: { roomId: string }) {
           <span className="font-mono text-xs text-muted">{saved?.title ? `${saved.title} · ` : "Replay · "}{roomId}</span>
         </div>
         <div className="flex items-center gap-2">
+          <Link href="/dashboard" className="btn-ghost !py-1.5 text-xs">
+            <ArrowLeft size={14} /> Dashboard
+          </Link>
           <Link href={`/room/${roomId}`} className="btn-ghost !py-1.5 text-xs">
-            <ArrowLeft size={14} /> Back to room
+            Back to room
           </Link>
           <button onClick={generate} disabled={!recs || reporting} className="btn-primary !py-1.5 text-xs">
             <Sparkles size={14} /> {reporting ? "Analyzing…" : report ? "Regenerate report" : "Generate report"}
@@ -200,7 +206,13 @@ export function ReplayView({ roomId }: { roomId: string }) {
 
       {error && (
         <div className="grid flex-1 place-items-center p-6 text-center">
-          <p className="max-w-md text-sm text-muted" role="alert">{error}</p>
+          <div className="flex max-w-md flex-col items-center gap-4">
+            <p className="text-sm text-muted" role="alert">{error}</p>
+            <div className="flex gap-2">
+              {!user && <Link href={`/login?next=/replay/${roomId}`} className="btn-primary text-xs">Sign in</Link>}
+              <Link href="/dashboard" className="btn-ghost text-xs">Go to dashboard</Link>
+            </div>
+          </div>
         </div>
       )}
       {!error && !recs && (

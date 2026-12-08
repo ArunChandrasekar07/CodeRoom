@@ -3,6 +3,7 @@ import { analyze, generateReport, type RawUpdate, type Report } from "@/server/r
 import { clientIp, rateLimit } from "@/server/ratelimit";
 import { fail, handleError, json, readJson } from "@/server/http";
 import { bearerToken, saveReport, supabaseEnv } from "@/server/supabase-rest";
+import { gateEnabled } from "@/server/rooms";
 
 export const runtime = "nodejs";
 export const maxDuration = 60;
@@ -25,13 +26,17 @@ export async function POST(req: Request) {
   const roomId = body?.roomId;
   if (typeof roomId !== "string" || !isValidRoomId(roomId)) return fail(400, "Invalid room.");
 
+  const token = bearerToken(req);
+  if (gateEnabled() && !token) return fail(401, "Sign in as the interviewer to generate this report.");
+
   try {
     let res: Response;
     try {
-      res = await fetch(`${syncHttpUrl()}/replay/${roomId}`, { signal: AbortSignal.timeout(20_000), cache: "no-store" });
+      res = await fetch(`${syncHttpUrl()}/replay/${roomId}`, { signal: AbortSignal.timeout(20_000), cache: "no-store", headers: token ? { authorization: `Bearer ${token}` } : {} });
     } catch {
       return fail(503, "The recording service is unreachable right now.");
     }
+    if (res.status === 401 || res.status === 403) return fail(403, "Only the interviewer who created this interview can generate its report.");
     if (res.status === 404) return fail(404, "No recording was found for this room.");
     if (!res.ok) return fail(502, "Could not load the recording.");
 

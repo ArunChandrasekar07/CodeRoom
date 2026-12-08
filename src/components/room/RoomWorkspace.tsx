@@ -6,8 +6,10 @@ import Editor from "@monaco-editor/react";
 import type { editor as MonacoEditor } from "monaco-editor";
 import * as Y from "yjs";
 import { WebsocketProvider } from "y-websocket";
-import { Check, Copy, Film, Lock, Play, Send, Wifi, WifiOff } from "lucide-react";
+import { Check, Copy, Film, LayoutDashboard, Lock, Play, Send, Wifi, WifiOff } from "lucide-react";
 import { Logo } from "@/components/Logo";
+import { useAuth } from "@/components/auth/AuthProvider";
+import { getSupabase } from "@/lib/supabase";
 import { EDITOR_FONT, defineTheme, setupMonaco } from "@/components/monaco";
 import { LANGUAGES, getLanguage, isLanguageId, type LanguageId } from "@/lib/languages";
 import { PROBLEMS, getProblem } from "@/lib/problems";
@@ -54,6 +56,23 @@ function rememberRoom(roomId: string) {
 
 export function RoomWorkspace({ roomId }: { roomId: string }) {
   const identity = useMemo(loadIdentity, []);
+  const { user } = useAuth();
+  const [isOwner, setIsOwner] = useState(false);
+  useEffect(() => {
+    const sb = getSupabase();
+    if (!user || !sb) {
+      setIsOwner(false);
+      return;
+    }
+    let off = false;
+    // RLS only returns rows the signed-in user owns, so a hit means this user is the interviewer.
+    void sb.from("interviews").select("id").eq("room", roomId).maybeSingle().then(({ data }) => {
+      if (!off) setIsOwner(!!data);
+    });
+    return () => {
+      off = true;
+    };
+  }, [user, roomId]);
   const ydoc = useMemo(() => new Y.Doc(), []);
   const meta = useMemo(() => ydoc.getMap<unknown>("meta"), [ydoc]);
   const events = useMemo(() => ydoc.getArray<Record<string, unknown>>("events"), [ydoc]);
@@ -376,9 +395,16 @@ export function RoomWorkspace({ roomId }: { roomId: string }) {
               </span>
             ))}
           </div>
-          <Link href={`/replay/${roomId}`} className="btn-ghost !py-1.5 text-xs" title="Replay this session and generate a report">
-            <Film size={14} /> Replay
-          </Link>
+          {isOwner && (
+            <>
+              <Link href="/dashboard" className="btn-ghost !py-1.5 text-xs" title="Back to your interview history">
+                <LayoutDashboard size={14} /> Dashboard
+              </Link>
+              <Link href={`/replay/${roomId}`} className="btn-ghost !py-1.5 text-xs" title="Replay this session and generate a report">
+                <Film size={14} /> Replay &amp; report
+              </Link>
+            </>
+          )}
           <button onClick={copyLink} className="btn-ghost !py-1.5 text-xs">
             {copied ? <Check size={14} className="text-accent" /> : <Copy size={14} />}
             {copied ? "Copied" : "Invite"}

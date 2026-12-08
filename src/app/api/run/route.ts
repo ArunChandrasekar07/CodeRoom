@@ -4,6 +4,7 @@ import { execute } from "@/server/runner-client";
 import { scrubPaths } from "@/server/judge";
 import { clientIp, rateLimit } from "@/server/ratelimit";
 import { fail, handleError, json, readJson } from "@/server/http";
+import { gateEnabled, roomExists } from "@/server/rooms";
 
 export const runtime = "nodejs";
 export const maxDuration = 60;
@@ -24,6 +25,10 @@ export async function POST(req: Request) {
   if (roomId !== undefined && (typeof roomId !== "string" || !isValidRoomId(roomId))) return fail(400, "Invalid room.");
 
   try {
+    if (gateEnabled()) {
+      if (typeof roomId !== "string") return fail(400, "A room is required.");
+      if (!(await roomExists(roomId))) return fail(404, "This interview room does not exist.");
+    }
     const { compile, results } = await execute(language, code, [stdin]);
     if (compile && !compile.ok) {
       return json({

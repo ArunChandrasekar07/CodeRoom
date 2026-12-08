@@ -1,0 +1,45 @@
+// Room gate: when Supabase is configured, only rooms that an interviewer created (a row in `interviews`)
+// may be joined, and only that interviewer may download the replay. Uses the service key, server-side only.
+
+export function createGate({ url, key, fetchImpl = fetch }) {
+  const base = url.replace(/\/$/, "");
+  const svc = { apikey: key, ...(key.startsWith("eyJ") ? { authorization: `Bearer ${key}` } : {}) };
+  /** room -> { owner: string|null, at: number } */
+  const cache = new Map();
+  const TTL_FOUND = 60_000;
+  const TTL_MISSING = 3_000;
+
+  async function lookup(room) {
+    const hit = cache.get(room);
+    if (hit && Date.now() - hit.at < (hit.owner ? TTL_FOUND : TTL_MISSING)) return hit.owner;
+    const res = await fetchImpl(`${base}/rest/v1/interviews?room=eq.${encodeURIComponent(room)}&select=owner_id&limit=1`, {
+      headers: svc,
+      signal: AbortSignal.timeout(8000),
+    });
+    if (!res.ok) throw new Error(`supabase gate lookup ${res.status}`);
+    const rows = await res.json();
+    const owner = rows[0]?.owner_id ?? null;
+    cache.set(room, { owner, at: Date.now() });
+    if (cache.size > 5000) cache.delete(cache.keys().next().value);
+    return owner;
+  }
+
+  return {
+    /** true if an interviewer created this room. Throws if Supabase cannot be reached (callers fail closed). */
+    async roomExists(room) {
+      return (await lookup(room)) !== null;
+    },
+    /** true only if `token` belongs to the user who owns the room. */
+    async isOwner(token, room) {
+      const owner = await lookup(room);
+      if (!owner) return false;
+      const res = await fetchImpl(`${base}/auth/v1/user`, {
+        headers: { apikey: key, authorization: `Bearer ${token}` },
+        signal: AbortSignal.timeout(8000),
+      });
+      if (!res.ok) return false;
+      const user = await res.json();
+      return user?.id === owner;
+    },
+  };
+}

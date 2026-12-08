@@ -5,6 +5,7 @@ import { createRequire } from "node:module";
 import { WebSocketServer } from "ws";
 import { createStore, ROOM_NAME_RE } from "./persistence.mjs";
 import { createSupabaseStore } from "./supabase-store.mjs";
+import { createGate } from "./gate.mjs";
 
 const require = createRequire(import.meta.url);
 const { setupWSConnection, setPersistence } = require("y-websocket/bin/utils");
@@ -38,6 +39,8 @@ if (SUPABASE_KEY?.startsWith("sb_publishable_") || SUPABASE_KEY?.split(".")[1]?.
   console.error("[coderoom-sync] FATAL: SUPABASE_SERVICE_KEY is a publishable/anon key. Use the secret key (sb_secret_...) or the legacy service_role key.");
   process.exit(1);
 }
+// With Supabase configured, rooms must have been created by an interviewer, and replays are owner-only.
+const gate = SUPABASE_URL ? createGate({ url: SUPABASE_URL, key: SUPABASE_KEY }) : null;
 const maxRoomBytes = num("MAX_ROOM_MB", 25) * 1024 * 1024;
 const store = SUPABASE_URL
   ? createSupabaseStore({ url: SUPABASE_URL, key: SUPABASE_KEY, maxRoomBytes })
@@ -79,10 +82,20 @@ const server = http.createServer(async (req, res) => {
 
   const m = url.pathname.match(/^\/replay\/([a-z0-9]{3}-[a-z0-9]{3}-[a-z0-9]{3})$/);
   if (m) {
-    const cors = { "access-control-allow-origin": REPLAY_ORIGIN };
-    if (req.method === "OPTIONS") return send(res, 204, "", { ...cors, "access-control-allow-methods": "GET" });
+    const cors = { "access-control-allow-origin": REPLAY_ORIGIN, vary: "Origin" };
+    if (req.method === "OPTIONS") return send(res, 204, "", { ...cors, "access-control-allow-methods": "GET", "access-control-allow-headers": "authorization" });
     if (req.method !== "GET") return send(res, 405, { error: "method not allowed" }, cors);
     if (!replayAllowed(ipOf(req))) return send(res, 429, { error: "too many requests" }, { ...cors, "retry-after": "30" });
+    if (gate) {
+      const token = (req.headers.authorization || "").match(/^Bearer\s+(\S{20,4096})$/)?.[1];
+      if (!token) return send(res, 401, { error: "sign in as the interviewer to view this replay" }, cors);
+      try {
+        if (!(await gate.isOwner(token, m[1]))) return send(res, 403, { error: "only the interviewer who created this interview can view its replay" }, cors);
+      } catch (err) {
+        console.error("[sync] replay auth check failed:", err.message);
+        return send(res, 503, { error: "could not verify access" }, cors);
+      }
+    }
     try {
       const { updates, truncated } = await store.read(`coderoom-${m[1]}`);
       if (updates.length === 0) return send(res, 404, { error: "no recording for this room" }, cors);
@@ -110,6 +123,14 @@ server.on("upgrade", async (req, socket, head) => {
   if (ALLOWED_ORIGINS.length && !ALLOWED_ORIGINS.includes(req.headers.origin || "")) return reject(403, "Forbidden");
   const ip = ipOf(req);
   if ((connsByIp.get(ip) || 0) >= MAX_CONN_PER_IP) return reject(429, "Too Many Requests");
+  if (gate) {
+    try {
+      if (!(await gate.roomExists(docName.slice("coderoom-".length)))) return reject(404, "Not Found");
+    } catch (err) {
+      console.error("[sync] room check failed:", err.message);
+      return reject(503, "Service Unavailable");
+    }
+  }
 
   try {
     await store.preload?.(docName); // load history before the doc exists, so clients never see (or re-seed) an empty room

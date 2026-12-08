@@ -74,6 +74,10 @@ export function createMock() {
       if (u.pathname === "/auth/v1/logout") return done(204);
 
       if (u.pathname === "/rest/v1/interviews") {
+        if (!me && apikey === SERVICE && req.method === "GET") {
+          // service role bypasses RLS
+          return done(200, interviews.filter((r) => match(r, u.searchParams)).slice(0, Number(u.searchParams.get("limit") || 1000)));
+        }
         if (!me) return done(401, { message: "permission denied" });
         const mine = interviews.filter((r) => r.owner_id === me);
         if (req.method === "GET") {
