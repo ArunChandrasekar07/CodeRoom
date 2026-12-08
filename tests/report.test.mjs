@@ -204,7 +204,7 @@ test("falls back: gemini error -> groq; both fail or garbage -> rule-based repor
 
     const garbageOnly = await generateReport(f, { GROQ_API_KEY: "b", GROQ_BASE_URL: garbage.base }, fetch);
     assert.equal(garbageOnly.source, "heuristic");
-    assert.match(garbageOnly.note, /unavailable/);
+    assert.match(garbageOnly.note, /AI provider failed/);
 
     const allDown = await generateReport(f, { GEMINI_API_KEY: "a", GEMINI_BASE_URL: bad.base }, fetch);
     assert.equal(allDown.source, "heuristic");
@@ -233,4 +233,26 @@ test("buildUserMessage never emits a raw '<' from session content", () => {
   const msg = buildUserMessage(f);
   const inner = msg.slice("<session_data>\n".length, msg.lastIndexOf("\n</session_data>"));
   assert.ok(!inner.includes("<"));
+});
+
+test("gemini: unknown model falls through to the next; a bad key stops and the reason is shown", async () => {
+  const { updates } = session();
+  const f = analyze(ROOM, updates, false);
+  const calls = [];
+  const mk = (handler) => async (url) => {
+    calls.push(String(url).match(/models\/([^:]+):/)[1]);
+    return handler(String(url));
+  };
+  const okBody = () => new Response(JSON.stringify({ candidates: [{ content: { parts: [{ text: MODEL_JSON }] } }] }), { status: 200 });
+  const r1 = await generateReport(f, { GEMINI_API_KEY: "k", GEMINI_MODEL: "retired-model" }, mk((u) => (u.includes("retired-model") ? new Response(JSON.stringify({ error: { message: "model not found" } }), { status: 404 }) : okBody())));
+  assert.equal(r1.source, "gemini");
+  assert.deepEqual(calls, ["retired-model", "gemini-flash-latest"]);
+
+  calls.length = 0;
+  const r2 = await generateReport(f, { GEMINI_API_KEY: "wrong-key-123" }, mk(() => new Response(JSON.stringify({ error: { message: "API key not valid. Please pass a valid API key." } }), { status: 403 })));
+  assert.equal(r2.source, "heuristic");
+  assert.equal(calls.length, 1, "a 403 must not try other models");
+  assert.match(JSON.stringify(r2), /403/);
+  assert.match(JSON.stringify(r2), /API key not valid/);
+  assert.doesNotMatch(JSON.stringify(r2), /wrong-key-123/);
 });

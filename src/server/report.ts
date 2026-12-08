@@ -282,24 +282,56 @@ export function parseModelJson(raw: string): Pick<Report, "summary" | "approach"
 type Env = Record<string, string | undefined>;
 type FetchLike = typeof fetch;
 
+class ProviderError extends Error {
+  status?: number;
+  constructor(msg: string, status?: number) {
+    super(msg);
+    this.status = status;
+  }
+}
+
+/** Short, key-free reason from a failed provider response, e.g. "http 403: API key not valid". */
+async function failure(provider: string, res: Response): Promise<ProviderError> {
+  let detail = "";
+  try {
+    const j = (await res.json()) as { error?: { message?: string } | string };
+    const m = typeof j.error === "string" ? j.error : j.error?.message;
+    if (m) detail = ": " + m.replace(/\s+/g, " ").slice(0, 140);
+  } catch {}
+  return new ProviderError(`${provider} http ${res.status}${detail}`, res.status);
+}
+
 async function callGemini(f: Facts, env: Env, doFetch: FetchLike): Promise<string> {
   const base = env.GEMINI_BASE_URL || "https://generativelanguage.googleapis.com";
-  const model = env.GEMINI_MODEL || "gemini-flash-latest";
-  const res = await doFetch(`${base}/v1beta/models/${model}:generateContent`, {
-    method: "POST",
-    headers: { "content-type": "application/json", "x-goog-api-key": env.GEMINI_API_KEY! },
-    body: JSON.stringify({
-      systemInstruction: { parts: [{ text: SYSTEM_PROMPT }] },
-      contents: [{ role: "user", parts: [{ text: buildUserMessage(f) }] }],
-      generationConfig: { responseMimeType: "application/json", temperature: 0.2, maxOutputTokens: 2048 },
-    }),
-    signal: AbortSignal.timeout(45_000),
-  });
-  if (!res.ok) throw new Error(`gemini http ${res.status}`);
-  const body = (await res.json()) as { candidates?: { content?: { parts?: { text?: string }[] } }[] };
-  const text = body.candidates?.[0]?.content?.parts?.map((p) => p.text ?? "").join("");
-  if (!text) throw new Error("gemini returned no text");
-  return text;
+  // Model names change over time, so fall back through a few known-good ones if the first is unknown to this key.
+  const models = [...new Set([env.GEMINI_MODEL, "gemini-flash-latest", "gemini-2.5-flash", "gemini-2.0-flash"].filter(Boolean) as string[])];
+  let last: Error = new Error("gemini: no model tried");
+  for (const model of models) {
+    try {
+      const res = await doFetch(`${base}/v1beta/models/${model}:generateContent`, {
+        method: "POST",
+        headers: { "content-type": "application/json", "x-goog-api-key": env.GEMINI_API_KEY! },
+        body: JSON.stringify({
+          systemInstruction: { parts: [{ text: SYSTEM_PROMPT }] },
+          contents: [{ role: "user", parts: [{ text: buildUserMessage(f) }] }],
+          // Generous limit: "thinking" models spend part of it before writing the JSON.
+          generationConfig: { responseMimeType: "application/json", temperature: 0.2, maxOutputTokens: 8192 },
+        }),
+        signal: AbortSignal.timeout(45_000),
+      });
+      if (!res.ok) throw await failure(`gemini(${model})`, res);
+      const body = (await res.json()) as { candidates?: { content?: { parts?: { text?: string }[] } }[] };
+      const text = body.candidates?.[0]?.content?.parts?.map((p) => p.text ?? "").join("");
+      if (!text) throw new ProviderError(`gemini(${model}) returned no text`);
+      return text;
+    } catch (err) {
+      last = err as Error;
+      const st = (err as ProviderError).status;
+      // A bad key or an exhausted quota will not be fixed by another model.
+      if (st === 401 || st === 403 || st === 429) break;
+    }
+  }
+  throw last;
 }
 
 async function callGroq(f: Facts, env: Env, doFetch: FetchLike): Promise<string> {
@@ -320,7 +352,7 @@ async function callGroq(f: Facts, env: Env, doFetch: FetchLike): Promise<string>
     }),
     signal: AbortSignal.timeout(45_000),
   });
-  if (!res.ok) throw new Error(`groq http ${res.status}`);
+  if (!res.ok) throw await failure("groq", res);
   const body = (await res.json()) as { choices?: { message?: { content?: string } }[] };
   const text = body.choices?.[0]?.message?.content;
   if (!text) throw new Error("groq returned no text");
@@ -349,5 +381,5 @@ export async function generateReport(f: Facts, env: Env = process.env, doFetch: 
     }
   }
   console.error("[report] AI providers failed:", errors.join("; "));
-  return heuristicReport(f, "The AI provider was unavailable, so this is a rule-based report.");
+  return heuristicReport(f, `The AI provider failed (${errors.join("; ").slice(0, 300)}), so this is a rule-based report.`);
 }
