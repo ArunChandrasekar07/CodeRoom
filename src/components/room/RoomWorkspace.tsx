@@ -461,7 +461,7 @@ export function RoomWorkspace({ roomId }: { roomId: string }) {
 
       {ended && (
         <div role="alert" className="flex items-center justify-center gap-3 border-b border-amber-500/30 bg-amber-500/10 px-4 py-2 text-sm text-amber-200">
-          The interview has ended. This room is now read-only.
+          The interviewer has ended this interview. Thank you! Your code stays visible here (read-only).
           <Link href={isOwner ? "/dashboard" : "/"} className="underline">{isOwner ? "Dashboard" : "Home"}</Link>
         </div>
       )}
@@ -473,6 +473,7 @@ export function RoomWorkspace({ roomId }: { roomId: string }) {
           </label>
           <select
             id="problem"
+            disabled={ended}
             value={problemId ?? ""}
             onChange={(e) => changeProblem(e.target.value)}
             className="max-w-[11rem] truncate rounded-md border border-line bg-surface px-2.5 py-1.5 text-xs text-slate-200 focus:border-brand/60 focus:outline-none sm:max-w-none"
@@ -489,6 +490,7 @@ export function RoomWorkspace({ roomId }: { roomId: string }) {
           </label>
           <select
             id="lang"
+            disabled={ended}
             value={language}
             onChange={(e) => changeLanguage(e.target.value as LanguageId)}
             className="rounded-md border border-line bg-surface px-2.5 py-1.5 text-xs text-slate-200 focus:border-brand/60 focus:outline-none"
@@ -502,12 +504,12 @@ export function RoomWorkspace({ roomId }: { roomId: string }) {
         </div>
         <div className="flex items-center gap-2">
           {busyNow && !iAmBusy && <span className="hidden text-xs text-muted sm:inline">{busy?.by} is {busy?.kind === "grade" ? "grading" : "running"}…</span>}
-          <button onClick={run} disabled={busyNow || !editor} className="btn-ghost !py-1.5 text-xs" title="Ctrl/Cmd + Enter">
+          <button onClick={run} disabled={busyNow || !editor || ended} className="btn-ghost !py-1.5 text-xs" title="Ctrl/Cmd + Enter">
             <Play size={13} /> {iAmBusy && busy?.kind === "run" ? "Running…" : "Run"}
           </button>
           <button
             onClick={submit}
-            disabled={busyNow || !editor || !problem}
+            disabled={busyNow || !editor || !problem || ended}
             className="btn-primary !py-1.5 text-xs"
             title={problem ? "Grade against hidden tests" : "Pick a problem to submit"}
           >
