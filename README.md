@@ -122,6 +122,14 @@ Notes for this setup:
 - Without Supabase, the sync server falls back to files in `DATA_DIR`, which needs a persistent disk.
 - `docker-compose.yml` is for local use only (the container is the only boundary and code there can reach the network).
 
+## SEO and social sharing
+
+Favicon (`<>` mark, `.ico` + SVG + Apple touch icon), web manifest, 1200x630 Open Graph and Twitter card (85 KB, small enough for
+WhatsApp), canonical URL, `robots.txt`, `sitemap.xml` and JSON-LD are built in. The public origin comes from
+`NEXT_PUBLIC_SITE_URL` (or Vercel's production URL); set it if you add a custom domain. Invite links (`/room/...`) show the
+same card when pasted in chat apps and are `noindex`. Unknown URLs get a branded 404, errors get a friendly retry page, and
+common wrong paths (`/join/<id>`, `/signin`, `/app`, ...) redirect to the right place.
+
 ## Limits and honesty
 
 - Candidates join anonymous rooms by link (capability URLs). Only interviewers have accounts. Anyone with a room link can open its replay, so treat links as private.

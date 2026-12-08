@@ -12,6 +12,7 @@ import { Navbar } from "@/components/Navbar";
 import { RoomLauncher } from "@/components/RoomLauncher";
 import { HeroPreview } from "@/components/HeroPreview";
 import { Logo } from "@/components/Logo";
+import { SITE_DESCRIPTION, SITE_URL } from "@/lib/site";
 
 type Status = "Live" | "Building" | "Planned";
 
@@ -78,6 +79,22 @@ const roadmap = [
 export default function Home() {
   return (
     <>
+      <script
+        type="application/ld+json"
+        dangerouslySetInnerHTML={{
+          __html: JSON.stringify({
+            "@context": "https://schema.org",
+            "@type": "SoftwareApplication",
+            name: "CodeRoom",
+            url: SITE_URL,
+            applicationCategory: "DeveloperApplication",
+            operatingSystem: "Web",
+            description: SITE_DESCRIPTION,
+            offers: { "@type": "Offer", price: "0", priceCurrency: "USD" },
+            author: { "@type": "Person", name: "Arun Chandrasekar", url: "https://github.com/ArunChandrasekar07" },
+          }).replace(/</g, "\\u003c"),
+        }}
+      />
       <Navbar />
       <main>
         {/* Hero */}

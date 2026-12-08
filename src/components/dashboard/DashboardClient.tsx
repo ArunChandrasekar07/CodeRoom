@@ -9,6 +9,17 @@ import { useAuth } from "@/components/auth/AuthProvider";
 import { generateRoomId } from "@/lib/room";
 import { getSupabase, type InterviewRecord } from "@/lib/supabase";
 
+interface ReportFacts {
+  problemTitle?: string | null;
+  solved?: boolean;
+  durationMin?: number;
+  attempts?: unknown[];
+}
+const factsOf = (r: InterviewRecord): ReportFacts | null => {
+  const f = (r.report as { facts?: ReportFacts } | null)?.facts;
+  return f && typeof f === "object" ? f : null;
+};
+
 const fmtDate = (iso: string) =>
   new Date(iso).toLocaleString(undefined, { day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit" });
 
@@ -166,6 +177,19 @@ export function DashboardClient() {
                   {fmtDate(r.created_at)} · <span className="font-mono">{r.room}</span>
                   {r.report_at && <span className="ml-2 rounded-full border border-accent/30 px-2 py-0.5 text-[11px] text-accent">Report saved</span>}
                 </p>
+                {(() => {
+                  const f = factsOf(r);
+                  if (!f) return <p className="mt-1.5 text-xs text-subtle">Open the replay and generate a report to see the problem, result and duration here.</p>;
+                  return (
+                    <div className="mt-2 flex flex-wrap gap-1.5 text-[11px]">
+                      <span className="rounded bg-elevated px-2 py-0.5 text-slate-300">{f.problemTitle ?? "Free coding"}</span>
+                      <span className={`rounded px-2 py-0.5 ${f.solved ? "bg-accent/10 text-accent" : "bg-rose-400/10 text-rose-300"}`}>
+                        {f.solved ? "Solved" : "Not solved"}
+                      </span>
+                      {typeof f.durationMin === "number" && <span className="rounded bg-elevated px-2 py-0.5 text-slate-300">{f.durationMin} min</span>}
+                    </div>
+                  );
+                })()}
               </div>
               <div className="flex shrink-0 flex-wrap items-center gap-2">
                 <Link href={`/room/${r.room}`} className="btn-primary !py-1.5 text-xs">
