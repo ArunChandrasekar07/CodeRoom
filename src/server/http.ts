@@ -1,4 +1,5 @@
 import { RunnerError } from "./runner-client";
+import { RoomConfigError } from "./rooms";
 
 export const json = (body: unknown, status = 200, headers: Record<string, string> = {}) =>
   new Response(JSON.stringify(body), {
@@ -11,6 +12,10 @@ export const fail = (status: number, error: string, headers?: Record<string, str
 export function handleError(err: unknown) {
   if (err instanceof RunnerError) {
     return fail(err.status, err.message, err.status === 429 ? { "retry-after": "3" } : undefined);
+  }
+  if (err instanceof RoomConfigError) {
+    console.error("[api] config error:", err.message);
+    return fail(503, err.message);
   }
   console.error("[api] unexpected error:", err);
   return fail(500, "Something went wrong on the server.");

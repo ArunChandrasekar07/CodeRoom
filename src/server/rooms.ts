@@ -4,6 +4,8 @@ import { supabaseEnv, type SupabaseEnv } from "./supabase-rest.ts";
 // Checked with the service key, server-side. With no Supabase configured at all (plain local dev) rooms stay open.
 // If Supabase is configured but the service key is missing we FAIL CLOSED instead of silently opening every room.
 
+export class RoomConfigError extends Error {}
+
 export type RoomState = "open" | "ended" | "missing";
 
 const openCache = new Map<string, number>();
@@ -13,17 +15,19 @@ export const gateEnabled = (env: SupabaseEnv | null = supabaseEnv()) => env !== 
 
 export async function roomState(room: string, env: SupabaseEnv | null = supabaseEnv(), doFetch: typeof fetch = fetch): Promise<RoomState> {
   if (!env) return "open";
-  if (!env.serviceKey) throw new Error("Server misconfigured: SUPABASE_SERVICE_KEY is not set.");
+  if (!env.serviceKey) throw new RoomConfigError("Server misconfigured: SUPABASE_SERVICE_KEY is not set on the web app.");
   const at = openCache.get(room);
   if (at && Date.now() - at < TTL) return "open";
   const key = env.serviceKey;
-  const res = await doFetch(`${env.url}/rest/v1/interviews?room=eq.${encodeURIComponent(room)}&select=ended_at&limit=1`, {
-    headers: { apikey: key, ...(key.startsWith("eyJ") ? { authorization: `Bearer ${key}` } : {}) },
-    signal: AbortSignal.timeout(8000),
-    cache: "no-store",
-  });
+  const headers = { apikey: key, ...(key.startsWith("eyJ") ? { authorization: `Bearer ${key}` } : {}) };
+  const q = (cols: string) =>
+    doFetch(`${env.url}/rest/v1/interviews?room=eq.${encodeURIComponent(room)}&select=${cols}&limit=1`, { headers, signal: AbortSignal.timeout(8000), cache: "no-store" });
+  let res = await q("ended_at");
+  // Older database without the ended_at column: every existing room is simply "not ended".
+  if (res.status === 400) res = await q("id");
+  if (res.status === 401 || res.status === 403) throw new RoomConfigError("Server misconfigured: SUPABASE_SERVICE_KEY is wrong or not the secret key.");
   if (!res.ok) throw new Error(`rooms lookup ${res.status}`);
-  const rows = (await res.json()) as { ended_at: string | null }[];
+  const rows = (await res.json()) as { ended_at?: string | null }[];
   if (rows.length === 0) return "missing";
   if (rows[0].ended_at) return "ended";
   openCache.set(room, Date.now());

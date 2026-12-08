@@ -52,7 +52,10 @@ export function RoomLauncher() {
       if (res.status === 404) setError("No interview found for this code. Check it with your interviewer.");
       else if (res.status === 410) setError("This interview has ended.");
       else if (res.status === 429) setError("Too many attempts. Wait a minute and try again.");
-      else if (!res.ok) setError("Could not check this code right now. Try again.");
+      else if (!res.ok) {
+        const d = (await res.json().catch(() => ({}))) as { error?: string };
+        setError(res.status === 503 && d.error ? d.error : "Could not check this code right now. Try again.");
+      }
       else {
         router.push(`/room/${id}`);
         return;

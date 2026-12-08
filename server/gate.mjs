@@ -13,10 +13,9 @@ export function createGate({ url, key, fetchImpl = fetch, ttlMs = 20_000 }) {
     /** returns { owner, ended } */
     const hit = cache.get(room);
     if (hit && Date.now() - hit.at < (hit.owner && !hit.ended ? TTL_FOUND : TTL_MISSING)) return hit;
-    const res = await fetchImpl(`${base}/rest/v1/interviews?room=eq.${encodeURIComponent(room)}&select=owner_id,ended_at&limit=1`, {
-      headers: svc,
-      signal: AbortSignal.timeout(8000),
-    });
+    const q = (cols) => fetchImpl(`${base}/rest/v1/interviews?room=eq.${encodeURIComponent(room)}&select=${cols}&limit=1`, { headers: svc, signal: AbortSignal.timeout(8000) });
+    let res = await q("owner_id,ended_at");
+    if (res.status === 400) res = await q("owner_id"); // database without the ended_at column yet
     if (!res.ok) throw new Error(`supabase gate lookup ${res.status}`);
     const rows = await res.json();
     const owner = rows[0]?.owner_id ?? null;
