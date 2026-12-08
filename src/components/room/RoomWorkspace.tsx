@@ -132,12 +132,18 @@ export function RoomWorkspace({ roomId }: { roomId: string }) {
   // Mirror shared metadata into React state.
   useEffect(() => {
     // The page load already verified the room is open, so any "ended" flag that appears afterwards is a live end by the interviewer.
+    // The shared flag only triggers a check; the database decides. A stale flag left from an earlier end (then reopened) is ignored.
+    const verify = () => {
+      void fetch(`/api/rooms/${roomId}?fresh=1`, { cache: "no-store" })
+        .then((r) => setEnded(r.status === 410))
+        .catch(() => {});
+    };
     const onEnd = (ev: Y.YMapEvent<unknown>) => {
-      if (ev.keysChanged.has("ended") && meta.get("ended")) setEnded(true);
+      if (ev.keysChanged.has("ended") && meta.get("ended")) verify();
     };
     meta.observe(onEnd);
     return () => meta.unobserve(onEnd);
-  }, [meta]);
+  }, [meta, roomId]);
 
   // A stale flag from a previous end is cleared by the owner once they are back in a reopened room.
   useEffect(() => {
@@ -154,6 +160,7 @@ export function RoomWorkspace({ roomId }: { roomId: string }) {
       setNotice("Could not end the interview. Try again.");
       return;
     }
+    setEnded(true);
     meta.set("ended", Date.now());
     setTimeout(() => router.push(`/replay/${roomId}`), 600);
   };

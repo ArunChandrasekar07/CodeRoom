@@ -12,7 +12,8 @@ export async function GET(req: Request, { params }: { params: Promise<{ id: stri
   const { id } = await params;
   if (!isValidRoomId(id)) return fail(404, "No interview found for this code.");
   try {
-    const state = await roomState(id);
+    const fresh = new URL(req.url).searchParams.get("fresh") === "1";
+    const state = await roomState(id, undefined, fetch, fresh);
     if (state === "missing") return fail(404, "No interview found for this code.");
     if (state === "ended") return fail(410, "This interview has ended.");
     return json({ ok: true });

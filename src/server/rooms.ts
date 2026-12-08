@@ -13,10 +13,10 @@ const TTL = 20_000;
 
 export const gateEnabled = (env: SupabaseEnv | null = supabaseEnv()) => env !== null;
 
-export async function roomState(room: string, env: SupabaseEnv | null = supabaseEnv(), doFetch: typeof fetch = fetch): Promise<RoomState> {
+export async function roomState(room: string, env: SupabaseEnv | null = supabaseEnv(), doFetch: typeof fetch = fetch, fresh = false): Promise<RoomState> {
   if (!env) return "open";
   if (!env.serviceKey) throw new RoomConfigError("Server misconfigured: SUPABASE_SERVICE_KEY is not set on the web app.");
-  const at = openCache.get(room);
+  const at = fresh ? undefined : openCache.get(room);
   if (at && Date.now() - at < TTL) return "open";
   const key = env.serviceKey;
   const headers = { apikey: key, ...(key.startsWith("eyJ") ? { authorization: `Bearer ${key}` } : {}) };
@@ -29,7 +29,10 @@ export async function roomState(room: string, env: SupabaseEnv | null = supabase
   if (!res.ok) throw new Error(`rooms lookup ${res.status}`);
   const rows = (await res.json()) as { ended_at?: string | null }[];
   if (rows.length === 0) return "missing";
-  if (rows[0].ended_at) return "ended";
+  if (rows[0].ended_at) {
+    openCache.delete(room);
+    return "ended";
+  }
   openCache.set(room, Date.now());
   if (openCache.size > 2000) openCache.delete(openCache.keys().next().value as string);
   return "open";
