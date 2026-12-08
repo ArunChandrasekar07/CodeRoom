@@ -46,12 +46,13 @@ export function RoomEntry({ roomId }: { roomId: string }) {
     let off = false;
     void sb
       .from("interviews")
-      .select("title,candidate,duration_min")
+      .select("*")
       .eq("room", roomId)
       .maybeSingle()
       .then(({ data }) => {
         if (off) return;
         if (data) {
+          // select("*") so ownership still resolves on a database that has not had the newest columns added yet.
           setDetails({ title: data.title as string, candidate: (data.candidate as string | null) ?? null, durationMin: (data.duration_min as number | null) ?? null });
           setRole("owner");
         } else setRole("candidate");

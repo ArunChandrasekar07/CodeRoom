@@ -22,7 +22,7 @@ export function NotesPanel({ roomId, initial }: { roomId: string; initial: { tit
     let off = false;
     void sb
       .from("interviews")
-      .select("title,candidate,notes,scorecard")
+      .select("*")
       .eq("room", roomId)
       .maybeSingle()
       .then(({ data }) => {

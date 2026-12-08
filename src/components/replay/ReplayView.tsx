@@ -59,7 +59,7 @@ export function ReplayView({ roomId }: { roomId: string }) {
     if (!sb || !user) return;
     let off = false;
     sb.from("interviews")
-      .select("title,report,report_at,ended_at,scorecard,share_token")
+      .select("*")
       .eq("room", roomId)
       .maybeSingle()
       .then(({ data }) => {

@@ -65,9 +65,10 @@ export function DashboardClient() {
     setCreating(true);
     setError("");
     const room = generateRoomId();
-    const { error: err } = await sb
-      .from("interviews")
-      .insert({ room, title: title.trim() || "Untitled interview", candidate: candidate.trim() || null, duration_min: duration ? Number(duration) : null });
+    const base = { room, title: title.trim() || "Untitled interview", candidate: candidate.trim() || null };
+    let { error: err } = await sb.from("interviews").insert({ ...base, duration_min: duration ? Number(duration) : null });
+    // Database without the newest columns: create the interview without a time limit rather than failing.
+    if (err && /duration_min/.test(err.message)) ({ error: err } = await sb.from("interviews").insert(base));
     if (err) {
       setError("Could not create the interview. " + err.message);
       setCreating(false);
