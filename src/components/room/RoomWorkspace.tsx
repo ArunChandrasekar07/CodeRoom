@@ -2,11 +2,12 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import Editor from "@monaco-editor/react";
 import type { editor as MonacoEditor } from "monaco-editor";
 import * as Y from "yjs";
 import { WebsocketProvider } from "y-websocket";
-import { Check, Copy, Film, LayoutDashboard, Lock, Play, Send, Wifi, WifiOff } from "lucide-react";
+import { Check, Copy, Film, LayoutDashboard, Lock, Power, Play, Send, Wifi, WifiOff } from "lucide-react";
 import { Logo } from "@/components/Logo";
 import { useAuth } from "@/components/auth/AuthProvider";
 import { getSupabase } from "@/lib/supabase";
@@ -58,6 +59,9 @@ export function RoomWorkspace({ roomId }: { roomId: string }) {
   const identity = useMemo(loadIdentity, []);
   const { user } = useAuth();
   const [isOwner, setIsOwner] = useState(false);
+  const router = useRouter();
+  const [ended, setEnded] = useState(false);
+  const [ending, setEnding] = useState(false);
   useEffect(() => {
     const sb = getSupabase();
     if (!user || !sb) {
@@ -126,6 +130,38 @@ export function RoomWorkspace({ roomId }: { roomId: string }) {
   }, [roomId, ydoc, identity]);
 
   // Mirror shared metadata into React state.
+  useEffect(() => {
+    // The page load already verified the room is open, so any "ended" flag that appears afterwards is a live end by the interviewer.
+    const onEnd = (ev: Y.YMapEvent<unknown>) => {
+      if (ev.keysChanged.has("ended") && meta.get("ended")) setEnded(true);
+    };
+    meta.observe(onEnd);
+    return () => meta.unobserve(onEnd);
+  }, [meta]);
+
+  // A stale flag from a previous end is cleared by the owner once they are back in a reopened room.
+  useEffect(() => {
+    if (isOwner && status === "connected" && meta.get("ended")) meta.delete("ended");
+  }, [isOwner, status, meta]);
+
+  const endInterview = async () => {
+    const sb = getSupabase();
+    if (!sb || !window.confirm("End this interview? The room closes for everyone. You can still view the replay and reopen it later.")) return;
+    setEnding(true);
+    const { error } = await sb.from("interviews").update({ ended_at: new Date().toISOString() }).eq("room", roomId);
+    if (error) {
+      setEnding(false);
+      setNotice("Could not end the interview. Try again.");
+      return;
+    }
+    meta.set("ended", Date.now());
+    setTimeout(() => router.push(`/replay/${roomId}`), 600);
+  };
+
+  useEffect(() => {
+    editor?.updateOptions({ readOnly: ended });
+  }, [editor, ended]);
+
   useEffect(() => {
     const read = () => {
       const l = meta.get("language");
@@ -236,7 +272,7 @@ export function RoomWorkspace({ roomId }: { roomId: string }) {
   };
 
   const run = async () => {
-    if (busyNow || !editor) return;
+    if (busyNow || !editor || ended) return;
     const code = ydoc.getText("code").toString();
     if (!code.trim()) return showNotice("Write some code first.");
     setTab("console");
@@ -284,6 +320,7 @@ export function RoomWorkspace({ roomId }: { roomId: string }) {
   };
 
   const submit = async () => {
+    if (ended) return;
     if (busyNow || !editor || !problem) return;
     const code = ydoc.getText("code").toString();
     if (!code.trim()) return showNotice("Write some code first.");
@@ -403,6 +440,9 @@ export function RoomWorkspace({ roomId }: { roomId: string }) {
               <Link href={`/replay/${roomId}`} className="btn-ghost !py-1.5 text-xs" title="Replay this session and generate a report">
                 <Film size={14} /> Replay &amp; report
               </Link>
+              <button onClick={() => void endInterview()} disabled={ending || ended} className="btn-ghost !py-1.5 text-xs text-rose-300" title="Close the room for everyone">
+                <Power size={14} /> End interview
+              </button>
             </>
           )}
           <button onClick={copyLink} className="btn-ghost !py-1.5 text-xs">
@@ -411,6 +451,13 @@ export function RoomWorkspace({ roomId }: { roomId: string }) {
           </button>
         </div>
       </header>
+
+      {ended && (
+        <div role="alert" className="flex items-center justify-center gap-3 border-b border-amber-500/30 bg-amber-500/10 px-4 py-2 text-sm text-amber-200">
+          The interview has ended. This room is now read-only.
+          <Link href={isOwner ? "/dashboard" : "/"} className="underline">{isOwner ? "Dashboard" : "Home"}</Link>
+        </div>
+      )}
 
       <div className="flex h-12 shrink-0 items-center justify-between gap-3 border-b border-line bg-bg px-4">
         <div className="flex min-w-0 items-center gap-2">

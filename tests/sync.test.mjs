@@ -223,7 +223,7 @@ test("gate: unknown rooms are rejected, owner-only replay", async () => {
   await new Promise((r) => m.srv.listen(0, "127.0.0.1", r));
   const sbUrl = `http://127.0.0.1:${m.srv.address().port}`;
   const port = 19000 + Math.floor(Math.random() * 500);
-  const srv = await startServer(port, { SUPABASE_URL: sbUrl, SUPABASE_SERVICE_KEY: SERVICE });
+  const srv = await startServer(port, { SUPABASE_URL: sbUrl, SUPABASE_SERVICE_KEY: SERVICE, GATE_CACHE_MS: "300" });
   try {
     const sign = async (email) => {
       await fetch(`${sbUrl}/auth/v1/signup`, { method: "POST", headers: { apikey: ANON, "content-type": "application/json" }, body: JSON.stringify({ email, password: "password123" }) });
@@ -239,6 +239,12 @@ test("gate: unknown rooms are rejected, owner-only replay", async () => {
     const rp = (room, t) => fetch(`http://127.0.0.1:${port}/replay/${room}`, { headers: t ? { authorization: `Bearer ${t}` } : {} });
     assert.equal((await rp("aaa-bbb-ccc")).status, 401);
     assert.equal((await rp("aaa-bbb-ccc", tB)).status, 403);
+    assert.notEqual((await rp("aaa-bbb-ccc", tA)).status, 403);
+    // ending the interview closes the room but the owner keeps the replay
+    const end = await fetch(`${sbUrl}/rest/v1/interviews?room=eq.aaa-bbb-ccc`, { method: "PATCH", headers: { apikey: ANON, authorization: `Bearer ${tA}`, "content-type": "application/json" }, body: JSON.stringify({ ended_at: new Date().toISOString() }) });
+    assert.equal(end.status, 200);
+    await new Promise((r) => setTimeout(r, 500));
+    assert.equal(await open("aaa-bbb-ccc"), 410);
     assert.notEqual((await rp("aaa-bbb-ccc", tA)).status, 403);
   } finally {
     await stop(srv);

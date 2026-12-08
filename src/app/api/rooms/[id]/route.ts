@@ -1,7 +1,7 @@
 import { isValidRoomId } from "@/lib/room";
 import { clientIp, rateLimit } from "@/server/ratelimit";
 import { fail, handleError, json } from "@/server/http";
-import { roomExists } from "@/server/rooms";
+import { roomState } from "@/server/rooms";
 
 export const runtime = "nodejs";
 
@@ -12,7 +12,9 @@ export async function GET(req: Request, { params }: { params: Promise<{ id: stri
   const { id } = await params;
   if (!isValidRoomId(id)) return fail(404, "No interview found for this code.");
   try {
-    if (!(await roomExists(id))) return fail(404, "No interview found for this code.");
+    const state = await roomState(id);
+    if (state === "missing") return fail(404, "No interview found for this code.");
+    if (state === "ended") return fail(410, "This interview has ended.");
     return json({ ok: true });
   } catch (err) {
     return handleError(err);

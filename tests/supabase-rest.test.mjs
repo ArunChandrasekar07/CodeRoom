@@ -77,3 +77,15 @@ test("deleteInterview refuses (and keeps the row) when the recording cannot be r
   assert.equal(await deleteInterview(env, TOKEN, "aaa-bbb-ccc", b.f), "unavailable");
   assert.ok(!b.calls.some((c) => c.method === "DELETE" && c.url.includes("interviews")));
 });
+
+test("roomState: open / ended / missing, fails closed without service key", async () => {
+  const { roomState } = await import("../src/server/rooms.ts");
+  const mk = (rows) => async () => new Response(JSON.stringify(rows), { status: 200 });
+  const env = { url: "http://x", anonKey: "a", serviceKey: "sb_secret_x" };
+  assert.equal(await roomState("aaa-aaa-aaa", env, mk([])), "missing");
+  assert.equal(await roomState("bbb-bbb-bbb", env, mk([{ ended_at: "2026-01-01" }])), "ended");
+  assert.equal(await roomState("ccc-ccc-ccc", env, mk([{ ended_at: null }])), "open");
+  assert.equal(await roomState("ddd-ddd-ddd", null), "open");
+  await assert.rejects(() => roomState("eee-eee-eee", { url: "http://x", anonKey: "a" }), /SUPABASE_SERVICE_KEY/);
+  await assert.rejects(() => roomState("fff-fff-fff", env, async () => new Response("", { status: 500 })));
+});

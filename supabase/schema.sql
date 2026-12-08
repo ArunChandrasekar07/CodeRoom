@@ -23,8 +23,11 @@ create table if not exists public.interviews (
   candidate   text check (candidate is null or char_length(candidate) <= 80),
   created_at  timestamptz not null default now(),
   report      jsonb,
-  report_at   timestamptz
+  report_at   timestamptz,
+  ended_at    timestamptz
 );
+-- Added after the first release; safe to run on an existing project.
+alter table public.interviews add column if not exists ended_at timestamptz;
 create index if not exists interviews_owner_created on public.interviews (owner_id, created_at desc);
 
 alter table public.interviews enable row level security;

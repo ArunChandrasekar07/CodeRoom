@@ -1,7 +1,8 @@
 import { notFound } from "next/navigation";
 import type { Metadata } from "next";
 import { isValidRoomId } from "@/lib/room";
-import { roomExists } from "@/server/rooms";
+import { roomState } from "@/server/rooms";
+import { EndedRoom } from "@/components/room/EndedRoom";
 import { RoomClient } from "@/components/room/RoomClient";
 
 export const metadata: Metadata = {
@@ -17,6 +18,8 @@ export const dynamic = "force-dynamic";
 export default async function RoomPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
   if (!isValidRoomId(id)) notFound();
-  if (!(await roomExists(id))) notFound();
+  const state = await roomState(id);
+  if (state === "missing") notFound();
+  if (state === "ended") return <EndedRoom roomId={id} />;
   return <RoomClient roomId={id} />;
 }

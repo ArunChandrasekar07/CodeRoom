@@ -40,7 +40,7 @@ if (SUPABASE_KEY?.startsWith("sb_publishable_") || SUPABASE_KEY?.split(".")[1]?.
   process.exit(1);
 }
 // With Supabase configured, rooms must have been created by an interviewer, and replays are owner-only.
-const gate = SUPABASE_URL ? createGate({ url: SUPABASE_URL, key: SUPABASE_KEY }) : null;
+const gate = SUPABASE_URL ? createGate({ url: SUPABASE_URL, key: SUPABASE_KEY, ttlMs: Number(process.env.GATE_CACHE_MS) || 20_000 }) : null;
 const maxRoomBytes = num("MAX_ROOM_MB", 25) * 1024 * 1024;
 const store = SUPABASE_URL
   ? createSupabaseStore({ url: SUPABASE_URL, key: SUPABASE_KEY, maxRoomBytes })
@@ -125,7 +125,9 @@ server.on("upgrade", async (req, socket, head) => {
   if ((connsByIp.get(ip) || 0) >= MAX_CONN_PER_IP) return reject(429, "Too Many Requests");
   if (gate) {
     try {
-      if (!(await gate.roomExists(docName.slice("coderoom-".length)))) return reject(404, "Not Found");
+      const state = await gate.roomState(docName.slice("coderoom-".length));
+      if (state === "missing") return reject(404, "Not Found");
+      if (state === "ended") return reject(410, "Gone");
     } catch (err) {
       console.error("[sync] room check failed:", err.message);
       return reject(503, "Service Unavailable");

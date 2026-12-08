@@ -1,37 +1,39 @@
 // Room gate: when Supabase is configured, only rooms that an interviewer created (a row in `interviews`)
 // may be joined, and only that interviewer may download the replay. Uses the service key, server-side only.
 
-export function createGate({ url, key, fetchImpl = fetch }) {
+export function createGate({ url, key, fetchImpl = fetch, ttlMs = 20_000 }) {
   const base = url.replace(/\/$/, "");
   const svc = { apikey: key, ...(key.startsWith("eyJ") ? { authorization: `Bearer ${key}` } : {}) };
-  /** room -> { owner: string|null, at: number } */
+  /** room -> { owner: string|null, ended: boolean, at: number } */
   const cache = new Map();
-  const TTL_FOUND = 60_000;
+  const TTL_FOUND = ttlMs;
   const TTL_MISSING = 3_000;
 
   async function lookup(room) {
+    /** returns { owner, ended } */
     const hit = cache.get(room);
-    if (hit && Date.now() - hit.at < (hit.owner ? TTL_FOUND : TTL_MISSING)) return hit.owner;
-    const res = await fetchImpl(`${base}/rest/v1/interviews?room=eq.${encodeURIComponent(room)}&select=owner_id&limit=1`, {
+    if (hit && Date.now() - hit.at < (hit.owner && !hit.ended ? TTL_FOUND : TTL_MISSING)) return hit;
+    const res = await fetchImpl(`${base}/rest/v1/interviews?room=eq.${encodeURIComponent(room)}&select=owner_id,ended_at&limit=1`, {
       headers: svc,
       signal: AbortSignal.timeout(8000),
     });
     if (!res.ok) throw new Error(`supabase gate lookup ${res.status}`);
     const rows = await res.json();
     const owner = rows[0]?.owner_id ?? null;
-    cache.set(room, { owner, at: Date.now() });
+    cache.set(room, { owner, ended: Boolean(rows[0]?.ended_at), at: Date.now() });
     if (cache.size > 5000) cache.delete(cache.keys().next().value);
-    return owner;
+    return cache.get(room);
   }
 
   return {
-    /** true if an interviewer created this room. Throws if Supabase cannot be reached (callers fail closed). */
-    async roomExists(room) {
-      return (await lookup(room)) !== null;
+    /** "open" | "ended" | "missing". Throws if Supabase cannot be reached (callers fail closed). */
+    async roomState(room) {
+      const r = await lookup(room);
+      return !r.owner ? "missing" : r.ended ? "ended" : "open";
     },
     /** true only if `token` belongs to the user who owns the room. */
     async isOwner(token, room) {
-      const owner = await lookup(room);
+      const { owner } = await lookup(room);
       if (!owner) return false;
       const res = await fetchImpl(`${base}/auth/v1/user`, {
         headers: { apikey: key, authorization: `Bearer ${token}` },

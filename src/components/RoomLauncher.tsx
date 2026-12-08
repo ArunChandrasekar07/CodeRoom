@@ -50,6 +50,7 @@ export function RoomLauncher() {
     try {
       const res = await fetch(`/api/rooms/${id}`, { cache: "no-store" });
       if (res.status === 404) setError("No interview found for this code. Check it with your interviewer.");
+      else if (res.status === 410) setError("This interview has ended.");
       else if (res.status === 429) setError("Too many attempts. Wait a minute and try again.");
       else if (!res.ok) setError("Could not check this code right now. Try again.");
       else {

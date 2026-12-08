@@ -17,6 +17,9 @@ function mockSupabase(key) {
       res.end(body === undefined ? "" : JSON.stringify(body));
     };
     if (req.headers.apikey !== key) return done(401, { message: "bad key" });
+    // Room gate: every room "exists", owned by user u1.
+    if (u.pathname.endsWith("/rest/v1/interviews")) return done(200, [{ owner_id: "u1", ended_at: null }]);
+    if (u.pathname.endsWith("/auth/v1/user")) return done(200, { id: "u1" });
     if (!u.pathname.endsWith("/rest/v1/coderoom_updates")) return done(404, {});
     const q = u.searchParams;
     const match = (r) => {
@@ -85,14 +88,14 @@ test("supabase store: room survives a restart with no local disk, replay works, 
     await new Promise((r) => setTimeout(r, 300));
     leave(b);
 
-    const res = await fetch("http://127.0.0.1:4711/replay/sup-aaa-bbb");
+    const res = await fetch("http://127.0.0.1:4711/replay/sup-aaa-bbb", { headers: { authorization: "Bearer " + "t".repeat(30) } });
     assert.equal(res.status, 200);
     const body = await res.json();
     assert.ok(body.updates.length >= 3);
     const replay = new Y.Doc();
     for (const u of body.updates) Y.applyUpdate(replay, Buffer.from(u.u, "base64"));
     assert.equal(replay.getText("code").toString(), ">> hello from supabase");
-    assert.equal((await fetch("http://127.0.0.1:4711/replay/zzz-zzz-zzz")).status, 404);
+    assert.equal((await fetch("http://127.0.0.1:4711/replay/zzz-zzz-zzz", { headers: { authorization: "Bearer " + "t".repeat(30) } })).status, 404);
   } finally {
     await stop(sync);
     srv.close();
