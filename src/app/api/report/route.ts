@@ -2,6 +2,7 @@ import { isValidRoomId } from "@/lib/room";
 import { analyze, generateReport, type RawUpdate, type Report } from "@/server/report";
 import { clientIp, rateLimit } from "@/server/ratelimit";
 import { fail, handleError, json, readJson } from "@/server/http";
+import { bearerToken, saveReport, supabaseEnv } from "@/server/supabase-rest";
 
 export const runtime = "nodejs";
 export const maxDuration = 60;
@@ -41,13 +42,25 @@ export async function POST(req: Request) {
 
     const key = `${roomId}:${updates.length}:${updates[updates.length - 1].t}`;
     const hit = cache.get(key);
-    if (hit && Date.now() - hit.at < TTL_MS) return json({ report: hit.report, cached: true });
+    if (hit && Date.now() - hit.at < TTL_MS) return json({ report: hit.report, cached: true, saved: await persist(req, roomId, hit.report) });
 
     const report = await generateReport(analyze(roomId, updates, !!data.truncated));
     cache.set(key, { at: Date.now(), report });
     if (cache.size > 100) cache.delete(cache.keys().next().value as string);
-    return json({ report, cached: false });
+    return json({ report, cached: false, saved: await persist(req, roomId, report) });
   } catch (err) {
     return handleError(err);
+  }
+}
+
+/** If the caller is the signed-in owner of this room's interview, store the report with it. */
+async function persist(req: Request, roomId: string, report: Report): Promise<boolean> {
+  const env = supabaseEnv();
+  const token = bearerToken(req);
+  if (!env || !token) return false;
+  try {
+    return await saveReport(env, token, roomId, report);
+  } catch {
+    return false;
   }
 }

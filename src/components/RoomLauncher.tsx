@@ -4,13 +4,26 @@ import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { ArrowRight, Plus } from "lucide-react";
 import { generateRoomId, parseRoomInput } from "@/lib/room";
+import { getSupabase } from "@/lib/supabase";
+import { useAuth } from "@/components/auth/AuthProvider";
 
 export function RoomLauncher() {
   const router = useRouter();
   const [value, setValue] = useState("");
   const [error, setError] = useState("");
 
-  const create = () => router.push(`/room/${generateRoomId()}`);
+  const { user } = useAuth();
+
+  const create = async () => {
+    const room = generateRoomId();
+    const sb = getSupabase();
+    if (user && sb) {
+      // Signed in: save it to the interviewer's history. Falls back to an anonymous room if saving fails.
+      const { error: err } = await sb.from("interviews").insert({ room, title: "Untitled interview" });
+      if (err) setError("Could not save this interview to your history, so it was opened as an anonymous room.");
+    }
+    router.push(`/room/${room}`);
+  };
 
   const join = (e: React.FormEvent) => {
     e.preventDefault();
@@ -26,7 +39,7 @@ export function RoomLauncher() {
     <div id="start" className="mx-auto mt-10 w-full max-w-xl scroll-mt-28">
       <div className="card p-2 shadow-glow">
         <div className="flex flex-col gap-2 sm:flex-row">
-          <button onClick={create} className="btn-primary h-12 flex-1 text-[15px]">
+          <button onClick={() => void create()} className="btn-primary h-12 flex-1 text-[15px]">
             <Plus size={18} /> Create interview room
           </button>
           <form onSubmit={join} className="flex flex-1 gap-2">

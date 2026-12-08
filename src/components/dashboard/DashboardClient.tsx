@@ -1,0 +1,219 @@
+"use client";
+
+import { useCallback, useEffect, useState } from "react";
+import Link from "next/link";
+import { useRouter } from "next/navigation";
+import { Check, Copy, Film, LogOut, Plus, Trash2, Video } from "lucide-react";
+import { Logo } from "@/components/Logo";
+import { useAuth } from "@/components/auth/AuthProvider";
+import { generateRoomId } from "@/lib/room";
+import { getSupabase, type InterviewRecord } from "@/lib/supabase";
+
+const fmtDate = (iso: string) =>
+  new Date(iso).toLocaleString(undefined, { day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit" });
+
+export function DashboardClient() {
+  const router = useRouter();
+  const { enabled, loading, user, token, signOut } = useAuth();
+  const [rows, setRows] = useState<InterviewRecord[] | null>(null);
+  const [error, setError] = useState("");
+  const [title, setTitle] = useState("");
+  const [candidate, setCandidate] = useState("");
+  const [creating, setCreating] = useState(false);
+  const [copied, setCopied] = useState<string | null>(null);
+  const [confirmDelete, setConfirmDelete] = useState<string | null>(null);
+  const [deleting, setDeleting] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (enabled && !loading && !user) router.replace("/login?next=/dashboard");
+  }, [enabled, loading, user, router]);
+
+  const load = useCallback(async () => {
+    const sb = getSupabase();
+    if (!sb) return;
+    const { data, error: err } = await sb.from("interviews").select("*").order("created_at", { ascending: false }).limit(200);
+    if (err) setError("Could not load your interviews. Have you run supabase/schema.sql? " + err.message);
+    else {
+      setError("");
+      setRows(data as InterviewRecord[]);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (user) void load();
+  }, [user, load]);
+
+  const create = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const sb = getSupabase();
+    if (!sb) return;
+    setCreating(true);
+    setError("");
+    const room = generateRoomId();
+    const { error: err } = await sb
+      .from("interviews")
+      .insert({ room, title: title.trim() || "Untitled interview", candidate: candidate.trim() || null });
+    if (err) {
+      setError("Could not create the interview. " + err.message);
+      setCreating(false);
+      return;
+    }
+    router.push(`/room/${room}`);
+  };
+
+  const copyLink = async (room: string) => {
+    try {
+      await navigator.clipboard.writeText(`${window.location.origin}/room/${room}`);
+      setCopied(room);
+      setTimeout(() => setCopied(null), 1800);
+    } catch {}
+  };
+
+  const remove = async (room: string) => {
+    if (!token) return;
+    setDeleting(room);
+    setError("");
+    try {
+      const res = await fetch(`/api/interviews/${room}`, { method: "DELETE", headers: { authorization: `Bearer ${token}` } });
+      if (!res.ok) throw new Error(((await res.json().catch(() => ({}))) as { error?: string }).error || `Delete failed (${res.status})`);
+      setRows((r) => (r ?? []).filter((x) => x.room !== room));
+      setConfirmDelete(null);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Delete failed.");
+    } finally {
+      setDeleting(null);
+    }
+  };
+
+  if (!enabled && !loading) {
+    return (
+      <Shell>
+        <p className="card p-6 text-sm text-amber-200" role="alert">
+          Accounts are not configured on this deployment. Set NEXT_PUBLIC_SUPABASE_URL and NEXT_PUBLIC_SUPABASE_ANON_KEY.
+        </p>
+      </Shell>
+    );
+  }
+  if (loading || !user) {
+    return (
+      <Shell>
+        <p className="animate-pulse font-mono text-sm text-muted">Loading…</p>
+      </Shell>
+    );
+  }
+
+  return (
+    <Shell
+      right={
+        <>
+          <span className="hidden text-xs text-muted sm:inline">{user.email}</span>
+          <button onClick={() => void signOut()} className="btn-ghost !py-1.5 text-xs">
+            <LogOut size={14} /> Sign out
+          </button>
+        </>
+      }
+    >
+      <h1 className="text-2xl font-semibold text-white">Your interviews</h1>
+      <p className="mt-1 text-sm text-muted">Rooms you start here are saved with their replay and AI report. Only you can see this list.</p>
+
+      <form onSubmit={create} className="card mt-6 flex flex-col gap-3 p-4 sm:flex-row sm:items-end">
+        <label className="flex-1">
+          <span className="mb-1 block text-xs text-muted">Title</span>
+          <input
+            value={title}
+            maxLength={120}
+            onChange={(e) => setTitle(e.target.value)}
+            placeholder="e.g. Backend intern round 1"
+            className="h-11 w-full rounded-lg border border-line bg-bg px-3 text-sm text-white placeholder:text-subtle focus:border-brand/60 focus:outline-none focus:ring-2 focus:ring-brand/30"
+          />
+        </label>
+        <label className="flex-1">
+          <span className="mb-1 block text-xs text-muted">Candidate (optional)</span>
+          <input
+            value={candidate}
+            maxLength={80}
+            onChange={(e) => setCandidate(e.target.value)}
+            placeholder="Name"
+            className="h-11 w-full rounded-lg border border-line bg-bg px-3 text-sm text-white placeholder:text-subtle focus:border-brand/60 focus:outline-none focus:ring-2 focus:ring-brand/30"
+          />
+        </label>
+        <button type="submit" disabled={creating} className="btn-primary h-11">
+          <Plus size={16} /> {creating ? "Creating…" : "New interview"}
+        </button>
+      </form>
+
+      {error && (
+        <p className="mt-4 text-sm text-rose-400" role="alert">
+          {error}
+        </p>
+      )}
+
+      <section className="mt-8" aria-label="Interviews">
+        {rows === null && !error && <p className="animate-pulse font-mono text-sm text-muted">Loading interviews…</p>}
+        {rows?.length === 0 && (
+          <div className="card p-8 text-center">
+            <Video className="mx-auto text-subtle" size={28} />
+            <p className="mt-3 text-sm text-muted">No interviews yet. Create one above, then send the invite link to your candidate.</p>
+          </div>
+        )}
+        <ul className="space-y-3">
+          {rows?.map((r) => (
+            <li key={r.id} className="card flex flex-col gap-3 p-4 sm:flex-row sm:items-center sm:justify-between">
+              <div className="min-w-0">
+                <p className="truncate font-medium text-white">{r.title}</p>
+                <p className="mt-0.5 truncate text-xs text-muted">
+                  {r.candidate ? `${r.candidate} · ` : ""}
+                  {fmtDate(r.created_at)} · <span className="font-mono">{r.room}</span>
+                  {r.report_at && <span className="ml-2 rounded-full border border-accent/30 px-2 py-0.5 text-[11px] text-accent">Report saved</span>}
+                </p>
+              </div>
+              <div className="flex shrink-0 flex-wrap items-center gap-2">
+                <Link href={`/room/${r.room}`} className="btn-primary !py-1.5 text-xs">
+                  Open room
+                </Link>
+                <button onClick={() => void copyLink(r.room)} className="btn-ghost !py-1.5 text-xs">
+                  {copied === r.room ? <Check size={14} className="text-accent" /> : <Copy size={14} />}
+                  {copied === r.room ? "Copied" : "Invite link"}
+                </button>
+                <Link href={`/replay/${r.room}`} className="btn-ghost !py-1.5 text-xs">
+                  <Film size={14} /> Replay
+                </Link>
+                {confirmDelete === r.room ? (
+                  <>
+                    <button onClick={() => void remove(r.room)} disabled={deleting === r.room} className="btn-ghost !py-1.5 text-xs !text-rose-300">
+                      {deleting === r.room ? "Deleting…" : "Confirm delete"}
+                    </button>
+                    <button onClick={() => setConfirmDelete(null)} className="btn-ghost !py-1.5 text-xs">
+                      Cancel
+                    </button>
+                  </>
+                ) : (
+                  <button onClick={() => setConfirmDelete(r.room)} className="btn-ghost !px-2.5 !py-1.5" aria-label={`Delete ${r.title}`}>
+                    <Trash2 size={14} />
+                  </button>
+                )}
+              </div>
+            </li>
+          ))}
+        </ul>
+        {rows && rows.length > 0 && <p className="mt-4 text-xs text-subtle">Deleting removes the interview, its recording and its report permanently.</p>}
+      </section>
+    </Shell>
+  );
+}
+
+function Shell({ children, right }: { children: React.ReactNode; right?: React.ReactNode }) {
+  return (
+    <div className="min-h-screen">
+      <header className="border-b border-line/60 bg-bg/70">
+        <div className="container-x flex h-16 items-center justify-between">
+          <Link href="/" aria-label="Home">
+            <Logo />
+          </Link>
+          <div className="flex items-center gap-3">{right}</div>
+        </div>
+      </header>
+      <main className="container-x max-w-4xl py-10">{children}</main>
+    </div>
+  );
+}

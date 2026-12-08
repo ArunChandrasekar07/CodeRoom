@@ -49,8 +49,8 @@ const features: { icon: typeof Users; title: string; body: string; status: Statu
   {
     icon: Zap,
     title: "Accounts and interview history",
-    body: "Sign-in, saved interviews and team dashboards. Rooms are anonymous today; recent rooms are remembered in your browser only.",
-    status: "Planned",
+    body: "Interviewers sign in with email or Google, keep every interview with its replay and AI report, and delete them on demand. Candidates join with a link and never need an account.",
+    status: "Live",
   },
 ];
 
@@ -72,7 +72,7 @@ const roadmap = [
   { phase: "Phase 2", title: "Sandbox runner", items: ["5 languages", "No-network namespaces or Docker", "Queue with backpressure"], done: true },
   { phase: "Phase 3", title: "Problems and grading", items: ["5 problems", "Hidden tests", "Signed verdicts"], done: true },
   { phase: "Phase 4", title: "Replay and AI report", items: ["Durable event log", "Timeline scrubber", "LLM or rule-based report"], done: true },
-  { phase: "Phase 5", title: "Accounts and history", items: ["Supabase auth", "Interview dashboard", "Team workspaces"], done: false },
+  { phase: "Phase 5", title: "Accounts and history", items: ["Supabase auth", "Interview dashboard", "Owner-only data (RLS)"], done: true },
 ];
 
 export default function Home() {

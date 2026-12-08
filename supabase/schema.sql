@@ -11,3 +11,33 @@ create index if not exists coderoom_updates_t on public.coderoom_updates (t);
 -- Only the sync server (service/secret key) touches this table. No policies = no access for anon/authenticated keys.
 alter table public.coderoom_updates enable row level security;
 revoke all on public.coderoom_updates from anon, authenticated;
+
+-- ---------------------------------------------------------------------------------------------
+-- Interviews: one row per room an interviewer starts while signed in. Owners only (row level security).
+-- ---------------------------------------------------------------------------------------------
+create table if not exists public.interviews (
+  id          uuid primary key default gen_random_uuid(),
+  owner_id    uuid not null default auth.uid() references auth.users (id) on delete cascade,
+  room        text not null unique check (room ~ '^[a-z0-9]{3}-[a-z0-9]{3}-[a-z0-9]{3}$'),
+  title       text not null check (char_length(title) between 1 and 120),
+  candidate   text check (candidate is null or char_length(candidate) <= 80),
+  created_at  timestamptz not null default now(),
+  report      jsonb,
+  report_at   timestamptz
+);
+create index if not exists interviews_owner_created on public.interviews (owner_id, created_at desc);
+
+alter table public.interviews enable row level security;
+
+drop policy if exists "owner reads own interviews"   on public.interviews;
+drop policy if exists "owner creates own interviews" on public.interviews;
+drop policy if exists "owner updates own interviews" on public.interviews;
+drop policy if exists "owner deletes own interviews" on public.interviews;
+
+create policy "owner reads own interviews"   on public.interviews for select to authenticated using (owner_id = auth.uid());
+create policy "owner creates own interviews" on public.interviews for insert to authenticated with check (owner_id = auth.uid());
+create policy "owner updates own interviews" on public.interviews for update to authenticated using (owner_id = auth.uid()) with check (owner_id = auth.uid());
+create policy "owner deletes own interviews" on public.interviews for delete to authenticated using (owner_id = auth.uid());
+
+revoke all on public.interviews from anon;
+grant select, insert, update, delete on public.interviews to authenticated;

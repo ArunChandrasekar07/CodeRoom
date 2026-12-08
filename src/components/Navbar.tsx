@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { Logo } from "./Logo";
+import { AuthNav } from "./auth/AuthNav";
 
 const links = [
   { href: "#features", label: "Features" },
@@ -34,6 +35,7 @@ export function Navbar() {
             </svg>
             GitHub
           </a>
+          <AuthNav />
           <Link href="/#start" className="btn-primary">
             Start a room
           </Link>

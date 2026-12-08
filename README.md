@@ -25,7 +25,7 @@ code live with cursors, run it, and see shared output. No signup is required to 
 | HMAC-signed grade proofs, so report generation can reject forged results | **Live** |
 | Durable per-room event log (survives restarts), session replay with scrubber | **Live** |
 | AI report (Gemini or Groq) with rule-based fallback; advisory only, no hire / no-hire verdict | **Live** |
-| Accounts, interview history, dashboards | Planned |
+| Accounts (email + Google), interviewer dashboard, saved replays and reports, delete-on-demand; owner-only data enforced by Postgres row level security | **Live** |
 
 ## Architecture
 
@@ -79,6 +79,8 @@ Copy `.env.example` for the full list. The ones you must set in production:
 | `RUNNER_URL`, `RUNNER_SECRET` | web + runner | Where the runner is and the shared bearer secret |
 | `SIGNING_SECRET` | web | Signs grade proofs (falls back to `RUNNER_SECRET`) |
 | `SYNC_HTTP_URL` | web (server) | HTTP base of the sync server for reports |
+| `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_ANON_KEY` | web | Project URL + publishable key, enables sign-in |
+| `SUPABASE_URL`, `SUPABASE_SERVICE_KEY` | web (server) | Lets delete also remove the recording (service key is secret) |
 | `GEMINI_API_KEY` / `GROQ_API_KEY` | web (server) | Optional, for AI reports |
 | `SUPABASE_URL`, `SUPABASE_SERVICE_KEY` | sync | Where recordings are stored (or use `DATA_DIR` on a persistent disk) |
 | `ALLOWED_ORIGINS`, `REPLAY_ALLOW_ORIGIN` | sync | Optional: restrict to your web origin |
@@ -90,6 +92,8 @@ Copy `.env.example` for the full list. The ones you must set in production:
 | `npm run dev` | Web, sync server and runner together |
 | `npm test` | Web/sync/grading/report suites, then the runner suite |
 | `npm run typecheck` / `npm run build` | Strict TypeScript, production build |
+| `bash tests/rls/run.sh` | Row level security tests against a throwaway local Postgres (not in CI) |
+| `node scripts/mock-supabase.mjs` | Offline stand-in for Supabase to run the whole stack locally |
 
 ### Deploying with Vercel + Supabase + Render only
 
@@ -100,7 +104,12 @@ Copy `.env.example` for the full list. The ones you must set in production:
 3. **Vercel** (web): import the repo and set `NEXT_PUBLIC_SYNC_URL=wss://<sync>.onrender.com`,
    `SYNC_HTTP_URL=https://<sync>.onrender.com`, `RUNNER_URL=https://<runner>.onrender.com`, `RUNNER_SECRET` (same value),
    `SIGNING_SECRET` (another random string) and `GEMINI_API_KEY`. Deploy.
-4. Optional hardening: on the sync service set `ALLOWED_ORIGINS=https://<your-app>.vercel.app`.
+4. **Accounts:** in Vercel also set `NEXT_PUBLIC_SUPABASE_URL` (Project URL), `NEXT_PUBLIC_SUPABASE_ANON_KEY` (the
+   **publishable** key) and `SUPABASE_SERVICE_KEY` (the **secret** key, never public), then redeploy. In Supabase go to
+   Authentication > URL Configuration: set **Site URL** to your Vercel URL and add `https://<your-app>.vercel.app/**` under
+   Redirect URLs. For quick testing you can turn off Authentication > Sign In / Providers > Email > "Confirm email".
+   Google sign-in is optional: enable it under Authentication > Sign In / Providers > Google (needs a Google Cloud OAuth client).
+5. Optional hardening: on the sync service set `ALLOWED_ORIGINS=https://<your-app>.vercel.app`.
 
 Notes for this setup:
 
@@ -115,8 +124,8 @@ Notes for this setup:
 
 ## Limits and honesty
 
-- Accounts and interview history are not built; rooms are anonymous capability links.
-- The Supabase store is tested against a mock PostgREST server, not a real Supabase project; the Render blueprint is not yet deployed.
+- Candidates join anonymous rooms by link (capability URLs). Only interviewers have accounts. Anyone with a room link can open its replay, so treat links as private.
+- The Supabase store and the sign-in flow are tested against a mock Supabase (plus the SQL policies against real Postgres), not a live Supabase project; the Render blueprint is not yet deployed.
 - Verified: unit and integration tests, local browser end-to-end (two users, run, submit, replay, report), runner isolation
   checks on Linux. Not verified: real Gemini/Groq calls, the Docker backend, Windows, deployed hosts.
 - The default model names are env-overridable (`GEMINI_MODEL`, `GROQ_MODEL`); check them against current provider docs.
@@ -146,7 +155,8 @@ tests/             Node test runner suites
 - [x] Sandboxed multi-language runner
 - [x] Problem bank, hidden tests, signed verdicts
 - [x] Durable event log, replay, AI report
-- [ ] Accounts, interview history, team workspaces (Supabase)
+- [x] Accounts, interview history, owner-only data
+- [ ] Team workspaces, shareable read-only report links
 
 ## License
 

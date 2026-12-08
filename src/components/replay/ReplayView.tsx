@@ -6,6 +6,8 @@ import Editor from "@monaco-editor/react";
 import * as Y from "yjs";
 import { ArrowLeft, Pause, Play, Sparkles } from "lucide-react";
 import { Logo } from "@/components/Logo";
+import { useAuth } from "@/components/auth/AuthProvider";
+import { getSupabase } from "@/lib/supabase";
 import { EDITOR_FONT, defineTheme, setupMonaco } from "@/components/monaco";
 import { getLanguage } from "@/lib/languages";
 import type { Report } from "@/server/report";
@@ -41,6 +43,27 @@ export function ReplayView({ roomId }: { roomId: string }) {
   const [report, setReport] = useState<Report | null>(null);
   const [reporting, setReporting] = useState(false);
   const [reportError, setReportError] = useState<string | null>(null);
+  const { token, user } = useAuth();
+  const [saved, setSaved] = useState<{ title: string; at: string | null } | null>(null);
+
+  // If the signed-in user owns this interview, show its title and any report saved earlier.
+  useEffect(() => {
+    const sb = getSupabase();
+    if (!sb || !user) return;
+    let off = false;
+    sb.from("interviews")
+      .select("title,report,report_at")
+      .eq("room", roomId)
+      .maybeSingle()
+      .then(({ data }) => {
+        if (off || !data) return;
+        setSaved({ title: data.title as string, at: (data.report_at as string | null) ?? null });
+        if (data.report) setReport(data.report as Report);
+      });
+    return () => {
+      off = true;
+    };
+  }, [user, roomId]);
 
   useEffect(() => {
     let off = false;
@@ -142,12 +165,13 @@ export function ReplayView({ roomId }: { roomId: string }) {
     try {
       const res = await fetch("/api/report", {
         method: "POST",
-        headers: { "content-type": "application/json" },
+        headers: { "content-type": "application/json", ...(token ? { authorization: `Bearer ${token}` } : {}) },
         body: JSON.stringify({ roomId }),
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(data.error || `Report failed (${res.status}).`);
       setReport(data.report as Report);
+      if (data.saved) setSaved((p) => ({ title: p?.title ?? "", at: new Date().toISOString() }));
     } catch (e) {
       setReportError(e instanceof Error ? e.message : "Report failed.");
     } finally {
@@ -162,14 +186,14 @@ export function ReplayView({ roomId }: { roomId: string }) {
           <Link href="/" aria-label="Home">
             <Logo size={24} />
           </Link>
-          <span className="font-mono text-xs text-muted">Replay · {roomId}</span>
+          <span className="font-mono text-xs text-muted">{saved?.title ? `${saved.title} · ` : "Replay · "}{roomId}</span>
         </div>
         <div className="flex items-center gap-2">
           <Link href={`/room/${roomId}`} className="btn-ghost !py-1.5 text-xs">
             <ArrowLeft size={14} /> Back to room
           </Link>
           <button onClick={generate} disabled={!recs || reporting} className="btn-primary !py-1.5 text-xs">
-            <Sparkles size={14} /> {reporting ? "Analyzing…" : "Generate report"}
+            <Sparkles size={14} /> {reporting ? "Analyzing…" : report ? "Regenerate report" : "Generate report"}
           </button>
         </div>
       </header>
@@ -265,6 +289,15 @@ export function ReplayView({ roomId }: { roomId: string }) {
             )}
             {reportError && <p className="text-rose-400" role="alert">{reportError}</p>}
             {report && <ReportView report={report} />}
+            {report && (
+              <p className="mt-3 text-xs text-subtle">
+                {saved?.at
+                  ? `Saved to your history on ${new Date(saved.at).toLocaleDateString()}.`
+                  : user
+                    ? "Not saved: only the interviewer who started this room from their dashboard can save reports."
+                    : "Sign in as the interviewer to save reports to your history."}
+              </p>
+            )}
           </aside>
         </div>
       )}
