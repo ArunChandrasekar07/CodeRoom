@@ -10,7 +10,21 @@ import type { RoomDetails } from "./RoomWorkspace";
 
 type Role = "owner" | "candidate" | "open";
 
-const NAME_KEY = "coderoom:name";
+const NAME_KEY = "coderoom:name"; // localStorage: a candidate whose tab closes or crashes rejoins without retyping
+const UID_KEY = "coderoom:uid";
+
+function candidateUid() {
+  try {
+    let id = localStorage.getItem(UID_KEY);
+    if (!id) {
+      id = crypto.randomUUID();
+      localStorage.setItem(UID_KEY, id);
+    }
+    return id;
+  } catch {
+    return crypto.randomUUID();
+  }
+}
 const COLOR_KEY = "coderoom:color";
 
 function stableColor() {
@@ -37,6 +51,7 @@ export function RoomEntry({ roomId }: { roomId: string }) {
   const [details, setDetails] = useState<RoomDetails | null>(null);
   const [name, setName] = useState<string | null>(null);
   const [draft, setDraft] = useState("");
+  const [openId] = useState(() => randomIdentity());
 
   useEffect(() => {
     if (!enabled) return setRole("open");
@@ -64,7 +79,7 @@ export function RoomEntry({ roomId }: { roomId: string }) {
 
   useEffect(() => {
     try {
-      setName(sessionStorage.getItem(NAME_KEY) || "");
+      setName(localStorage.getItem(NAME_KEY) || "");
     } catch {
       setName("");
     }
@@ -81,12 +96,11 @@ export function RoomEntry({ roomId }: { roomId: string }) {
   if (role === "owner") {
     const m = user?.user_metadata as { full_name?: string; name?: string } | undefined;
     const display = (m?.full_name || m?.name || user?.email?.split("@")[0] || "Interviewer").slice(0, 40);
-    return <RoomClient roomId={roomId} identity={{ name: display, color: stableColor(), role: "interviewer" }} isOwner canControl details={details} />;
+    return <RoomClient roomId={roomId} identity={{ name: display, color: stableColor(), role: "interviewer", uid: user?.id ?? "owner" }} isOwner canControl details={details} />;
   }
 
   if (role === "open") {
-    const id = randomIdentity();
-    return <RoomClient roomId={roomId} identity={{ ...id, role: "candidate" }} isOwner={false} canControl details={null} />;
+    return <RoomClient roomId={roomId} identity={{ ...openId, role: "candidate", uid: candidateUid() }} isOwner={false} canControl details={null} />;
   }
 
   if (!name) {
@@ -95,7 +109,7 @@ export function RoomEntry({ roomId }: { roomId: string }) {
       const n = draft.trim().replace(/\s+/g, " ").slice(0, 40);
       if (!n) return;
       try {
-        sessionStorage.setItem(NAME_KEY, n);
+        localStorage.setItem(NAME_KEY, n);
       } catch {}
       setName(n);
     };
@@ -124,5 +138,5 @@ export function RoomEntry({ roomId }: { roomId: string }) {
     );
   }
 
-  return <RoomClient roomId={roomId} identity={{ name, color: stableColor(), role: "candidate" }} isOwner={false} canControl={false} details={null} />;
+  return <RoomClient roomId={roomId} identity={{ name, color: stableColor(), role: "candidate", uid: candidateUid() }} isOwner={false} canControl={false} details={null} />;
 }

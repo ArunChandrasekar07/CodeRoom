@@ -27,6 +27,8 @@ export interface SharedGrade {
 
 export interface Busy {
   by: string;
+  /** Unique per connection, so two people with the same display name never share a lock. */
+  byId?: number;
   since: number;
   kind: "run" | "grade";
 }

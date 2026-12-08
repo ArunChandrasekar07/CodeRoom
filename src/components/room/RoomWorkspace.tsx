@@ -39,6 +39,8 @@ export interface RoomIdentity {
   name: string;
   color: string;
   role: "interviewer" | "candidate";
+  /** Same person across tabs (account id, or a per-browser id for candidates). */
+  uid: string;
 }
 export interface RoomDetails {
   title: string;
@@ -66,7 +68,7 @@ function rememberRoom(roomId: string) {
 }
 
 export function RoomWorkspace({ roomId, identity: idProp, isOwner, canControl, details }: RoomWorkspaceProps) {
-  const identity = useMemo(() => idProp, [idProp.name, idProp.color, idProp.role]); // eslint-disable-line react-hooks/exhaustive-deps
+  const identity = useMemo(() => idProp, [idProp.name, idProp.color, idProp.role, idProp.uid]); // eslint-disable-line react-hooks/exhaustive-deps
   const router = useRouter();
   const [ended, setEnded] = useState(false);
   const [ending, setEnding] = useState(false);
@@ -97,7 +99,7 @@ export function RoomWorkspace({ roomId, identity: idProp, isOwner, canControl, d
   const problem = getProblem(problemId);
   const lang = getLanguage(language);
   const busyNow = isBusy(busy);
-  const iAmBusy = busyNow && busy?.by === identity.name;
+  const iAmBusy = busyNow && busy?.byId === ydoc.clientID;
 
   useEffect(() => rememberRoom(roomId), [roomId]);
 
@@ -179,10 +181,11 @@ export function RoomWorkspace({ roomId, identity: idProp, isOwner, canControl, d
     const check = () => {
       const current = new Map<number, string>();
       provider.awareness.getStates().forEach((st, id) => {
-        const u = (st as { user?: { name: string; role?: string } }).user;
-        if (u && id !== ydoc.clientID) current.set(id, u.name);
+        const u = (st as { user?: { name: string; role?: string; uid?: string } }).user;
+        // Another tab of the same person is not a new arrival.
+        if (u && id !== ydoc.clientID && u.uid !== identity.uid) current.set(id, u.name);
         const paste = (st as { paste?: { n: number; at: number } }).paste;
-        if (paste && id !== ydoc.clientID && (pasteSeen.current.get(id) ?? 0) < paste.at) {
+        if (paste && id !== ydoc.clientID && u?.uid !== identity.uid && (pasteSeen.current.get(id) ?? 0) < paste.at) {
           pasteSeen.current.set(id, paste.at);
           if (u && peersSeen.current) showNotice(`${u.name} pasted ${paste.n} characters into the editor.`);
         }
@@ -200,7 +203,7 @@ export function RoomWorkspace({ roomId, identity: idProp, isOwner, canControl, d
       clearTimeout(t);
       provider.awareness.off("change", check);
     };
-  }, [isOwner, provider, ydoc]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [isOwner, provider, ydoc, identity.uid]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Candidates announce large pastes to the interviewer (ephemeral, never stored).
   useEffect(() => {
@@ -350,8 +353,8 @@ export function RoomWorkspace({ roomId, identity: idProp, isOwner, canControl, d
 
   const setBusyFlag = (kind: "run" | "grade" | null) =>
     ydoc.transact(() => {
-      if (kind) meta.set("run", { by: identity.name, since: Date.now(), kind } satisfies Busy);
-      else if ((meta.get("run") as Busy | undefined)?.by === identity.name) meta.delete("run");
+      if (kind) meta.set("run", { by: identity.name, byId: ydoc.clientID, since: Date.now(), kind } satisfies Busy);
+      else if ((meta.get("run") as Busy | undefined)?.byId === ydoc.clientID) meta.delete("run");
     });
 
   const showNotice = (msg: string) => {
