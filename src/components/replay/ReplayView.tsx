@@ -44,7 +44,7 @@ export function ReplayView({ roomId }: { roomId: string }) {
   const [reporting, setReporting] = useState(false);
   const [reportError, setReportError] = useState<string | null>(null);
   const { token, user, loading: authLoading, enabled: authEnabled } = useAuth();
-  const [saved, setSaved] = useState<{ title: string; at: string | null } | null>(null);
+  const [saved, setSaved] = useState<{ title: string; at: string | null; ended: boolean } | null>(null);
 
   // If the signed-in user owns this interview, show its title and any report saved earlier.
   useEffect(() => {
@@ -52,12 +52,12 @@ export function ReplayView({ roomId }: { roomId: string }) {
     if (!sb || !user) return;
     let off = false;
     sb.from("interviews")
-      .select("title,report,report_at")
+      .select("title,report,report_at,ended_at")
       .eq("room", roomId)
       .maybeSingle()
       .then(({ data }) => {
         if (off || !data) return;
-        setSaved({ title: data.title as string, at: (data.report_at as string | null) ?? null });
+        setSaved({ title: data.title as string, at: (data.report_at as string | null) ?? null, ended: Boolean(data.ended_at) });
         if (data.report) setReport(data.report as Report);
       });
     return () => {
@@ -174,7 +174,7 @@ export function ReplayView({ roomId }: { roomId: string }) {
       const data = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(data.error || `Report failed (${res.status}).`);
       setReport(data.report as Report);
-      if (data.saved) setSaved((p) => ({ title: p?.title ?? "", at: new Date().toISOString() }));
+      if (data.saved) setSaved((p) => ({ title: p?.title ?? "", at: new Date().toISOString(), ended: p?.ended ?? false }));
     } catch (e) {
       setReportError(e instanceof Error ? e.message : "Report failed.");
     } finally {
@@ -195,9 +195,11 @@ export function ReplayView({ roomId }: { roomId: string }) {
           <Link href="/dashboard" className="btn-ghost !py-1.5 text-xs">
             <ArrowLeft size={14} /> Dashboard
           </Link>
-          <Link href={`/room/${roomId}`} className="btn-ghost !py-1.5 text-xs">
-            Back to room
-          </Link>
+          {saved && !saved.ended && (
+            <Link href={`/room/${roomId}`} className="btn-ghost !py-1.5 text-xs">
+              Back to room
+            </Link>
+          )}
           <button onClick={generate} disabled={!recs || reporting} className="btn-primary !py-1.5 text-xs">
             <Sparkles size={14} /> {reporting ? "Analyzing…" : report ? "Regenerate report" : "Generate report"}
           </button>
