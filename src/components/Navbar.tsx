@@ -6,12 +6,12 @@ import { NavLinks } from "./NavLinks";
 export function Navbar() {
   return (
     <header className="site-header sticky top-0 z-40 border-b border-line/60 bg-bg/70 backdrop-blur-xl transition-shadow duration-300">
-      <div className="container-x flex h-16 items-center justify-between md:grid md:grid-cols-[1fr_auto_1fr]">
-        <Link href="/" aria-label="CodeRoom home" className="justify-self-start">
+      <div className="container-x flex h-16 items-center justify-between">
+        <Link href="/" aria-label="CodeRoom home">
           <Logo />
         </Link>
         <NavLinks />
-        <div className="flex min-w-0 items-center justify-self-end gap-2">
+        <div className="flex min-w-0 items-center gap-2">
           <a
             href="https://github.com/ArunChandrasekar07/CodeRoom"
             target="_blank"
