@@ -9,6 +9,7 @@
 
 html {
   color-scheme: dark;
+  overflow-x: clip;
   scroll-behavior: smooth;
 }
 
@@ -28,7 +29,7 @@ body {
     @apply mx-auto w-full max-w-6xl px-5 sm:px-8;
   }
   .btn {
-    @apply inline-flex items-center justify-center gap-2 rounded-lg px-4 py-2.5 text-sm font-medium transition
+    @apply inline-flex shrink-0 items-center justify-center gap-2 whitespace-nowrap rounded-lg px-4 py-2.5 text-sm font-medium transition
       focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand/60 disabled:cursor-not-allowed disabled:opacity-50;
   }
   .btn-primary {

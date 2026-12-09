@@ -16,8 +16,8 @@ export function AuthNav() {
   }
   return (
     <>
-      <Link href="/dashboard" className="btn-ghost">
-        <LayoutDashboard size={15} /> Dashboard
+      <Link href="/dashboard" className="btn-ghost" aria-label="Dashboard">
+        <LayoutDashboard size={15} /> <span className="hidden sm:inline">Dashboard</span>
       </Link>
       <button onClick={() => void signOut()} className="btn-ghost !px-2.5" aria-label="Sign out" title={`Sign out (${user.email ?? "account"})`}>
         <LogOut size={15} />

@@ -11,7 +11,7 @@ export function Navbar() {
           <Logo />
         </Link>
         <NavLinks />
-        <div className="flex items-center gap-2.5">
+        <div className="flex min-w-0 items-center gap-2">
           <a
             href="https://github.com/ArunChandrasekar07/CodeRoom"
             target="_blank"
@@ -24,8 +24,9 @@ export function Navbar() {
             GitHub
           </a>
           <AuthNav />
-          <Link href="/#start" className="btn-primary">
-            Start a room
+          <Link href="/#start" className="btn-primary !px-3 sm:!px-4">
+            <span className="sm:hidden">Start</span>
+            <span className="hidden sm:inline">Start a room</span>
           </Link>
         </div>
       </div>

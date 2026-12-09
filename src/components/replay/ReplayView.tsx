@@ -240,14 +240,14 @@ export function ReplayView({ roomId }: { roomId: string }) {
 
   return (
     <div className="flex min-h-screen flex-col bg-bg lg:h-screen">
-      <header className="flex h-14 shrink-0 items-center justify-between border-b border-line bg-surface/80 px-4">
-        <div className="flex items-center gap-4">
+      <header className="flex min-h-14 shrink-0 flex-wrap items-center justify-between gap-x-3 gap-y-2 border-b border-line bg-surface/80 px-3 py-2 sm:px-4">
+        <div className="flex min-w-0 items-center gap-3 sm:gap-4">
           <Link href="/" aria-label="Home">
             <Logo size={24} />
           </Link>
-          <span className="font-mono text-xs text-muted">{saved?.title ? `${saved.title} · ` : "Replay · "}{roomId}</span>
+          <span className="hidden max-w-[40vw] truncate font-mono text-xs text-muted sm:inline">{saved?.title ? `${saved.title} · ` : "Replay · "}{roomId}</span>
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <Link href="/dashboard" className="btn-ghost !py-1.5 text-xs">
             <ArrowLeft size={14} /> Dashboard
           </Link>
@@ -318,7 +318,7 @@ export function ReplayView({ roomId }: { roomId: string }) {
                   ))}
                 </div>
               </div>
-              <div className="mt-5 flex items-center justify-between">
+              <div className="mt-5 flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
                 <div className="flex items-center gap-3">
                   <button onClick={togglePlay} className="btn-ghost !py-1.5 text-xs" aria-label={playing ? "Pause" : "Play"}>
                     {playing ? <Pause size={14} /> : <Play size={14} />} {playing ? "Pause" : "Play"}
@@ -332,7 +332,7 @@ export function ReplayView({ roomId }: { roomId: string }) {
                     </select>
                   </label>
                 </div>
-                <span className="font-mono text-xs text-muted">{fmt(pos)} / {fmt(duration)}{skippedMs > 0 && <span className="ml-2 text-subtle">· {Math.round(skippedMs / 60_000)} min idle skipped</span>}</span>
+                <span className="font-mono text-xs text-muted">{fmt(pos)} / {fmt(duration)}{skippedMs > 0 && <span className="block text-subtle sm:ml-2 sm:inline">{Math.round(skippedMs / 60_000)} min idle skipped</span>}</span>
               </div>
               <div className="mt-3 flex flex-wrap gap-1.5">
                 {final.markers.map((m, i) => (

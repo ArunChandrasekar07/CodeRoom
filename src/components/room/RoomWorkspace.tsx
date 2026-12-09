@@ -490,8 +490,8 @@ export function RoomWorkspace({ roomId, identity: idProp, isOwner, canControl, d
 
   return (
     <div className="flex h-screen flex-col bg-bg">
-      <header className="flex h-14 shrink-0 items-center justify-between border-b border-line bg-surface/80 px-4 backdrop-blur">
-        <div className="flex items-center gap-5">
+      <header className="flex min-h-14 shrink-0 flex-wrap items-center justify-between gap-x-3 gap-y-2 border-b border-line bg-surface/80 px-3 py-2 backdrop-blur sm:px-4">
+        <div className="flex items-center gap-3 sm:gap-5">
           <Link href="/" aria-label="Home">
             <Logo size={24} />
           </Link>
@@ -499,7 +499,7 @@ export function RoomWorkspace({ roomId, identity: idProp, isOwner, canControl, d
             <Lock size={11} /> {roomId}
           </span>
         </div>
-        <div className="flex items-center gap-3">
+        <div className="flex flex-wrap items-center gap-2 sm:gap-3">
           <div className="hidden items-center gap-1.5 text-xs sm:flex" role="status">
             {status === "connected" ? (
               <>
@@ -529,32 +529,32 @@ export function RoomWorkspace({ roomId, identity: idProp, isOwner, canControl, d
           </div>
           {isOwner && (
             <>
-              <Link href="/dashboard" className="btn-ghost !py-1.5 text-xs" title="Back to your interview history">
-                <LayoutDashboard size={14} /> Dashboard
+              <Link href="/dashboard" className="btn-ghost !py-1.5 text-xs" title="Back to your interview history" aria-label="Dashboard">
+                <LayoutDashboard size={14} /> <span className="hidden sm:inline">Dashboard</span>
               </Link>
-              <Link href={`/replay/${roomId}`} className="btn-ghost !py-1.5 text-xs" title="Replay this session and generate a report">
-                <Film size={14} /> Replay &amp; report
+              <Link href={`/replay/${roomId}`} className="btn-ghost !py-1.5 text-xs" title="Replay this session and generate a report" aria-label="Replay and report">
+                <Film size={14} /> <span className="hidden sm:inline">Replay &amp; report</span>
               </Link>
-              <button onClick={() => void endInterview()} disabled={ending || ended} className="btn-ghost !py-1.5 text-xs text-rose-300" title="Close the room for everyone">
-                <Power size={14} /> End interview
+              <button onClick={() => void endInterview()} disabled={ending || ended} className="btn-ghost !py-1.5 text-xs text-rose-300" title="Close the room for everyone" aria-label="End interview">
+                <Power size={14} /> <span className="hidden sm:inline">End interview</span>
               </button>
             </>
           )}
-          <button onClick={copyLink} className="btn-ghost !py-1.5 text-xs">
+          <button onClick={copyLink} className="btn-ghost !py-1.5 text-xs" aria-label="Copy invite link">
             {copied ? <Check size={14} className="text-accent" /> : <Copy size={14} />}
-            {copied ? "Copied" : "Invite"}
+            <span className="hidden sm:inline">{copied ? "Copied" : "Invite"}</span>
           </button>
         </div>
       </header>
 
       {ended && (
-        <div role="alert" className="flex items-center justify-center gap-3 border-b border-amber-500/30 bg-amber-500/10 px-4 py-2 text-sm text-amber-200">
+        <div role="alert" className="flex flex-wrap items-center justify-center gap-x-3 gap-y-1 border-b border-amber-500/30 bg-amber-500/10 px-4 py-2 text-center text-sm text-amber-200">
           The interviewer has ended this interview. Thank you! Your code stays visible here (read-only).
           <Link href={isOwner ? "/dashboard" : "/"} className="underline">{isOwner ? "Dashboard" : "Home"}</Link>
         </div>
       )}
 
-      <div className="flex h-12 shrink-0 items-center justify-between gap-3 border-b border-line bg-bg px-4">
+      <div className="flex min-h-12 shrink-0 flex-wrap items-center justify-between gap-x-3 gap-y-2 border-b border-line bg-bg px-3 py-2 sm:px-4">
         <div className="flex min-w-0 items-center gap-2">
           <label htmlFor="problem" className="sr-only">
             Problem
@@ -674,8 +674,8 @@ export function RoomWorkspace({ roomId, identity: idProp, isOwner, canControl, d
 function TimerChip({ startedAt, now, limitMin, canStart, onStart }: { startedAt: number | null; now: number; limitMin: number | null; canStart: boolean; onStart: () => void }) {
   if (!startedAt) {
     return canStart ? (
-      <button onClick={onStart} className="btn-ghost !py-1.5 text-xs" title={limitMin ? `Start the ${limitMin} minute timer` : "Start the interview timer"}>
-        <Timer size={14} /> Start timer
+      <button onClick={onStart} aria-label="Start timer" className="btn-ghost !py-1.5 text-xs" title={limitMin ? `Start the ${limitMin} minute timer` : "Start the interview timer"}>
+        <Timer size={14} /> <span className="hidden sm:inline">Start timer</span>
       </button>
     ) : null;
   }
