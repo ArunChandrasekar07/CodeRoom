@@ -81,10 +81,10 @@ export function DashboardClient() {
     const sb = getSupabase();
     if (!sb || !editing) return;
     setSavingEdit(true);
-    const { error: err } = await sb
-      .from("interviews")
-      .update({ title: editing.title.trim() || "Untitled interview", candidate: editing.candidate.trim() || null, duration_min: editing.duration ? Number(editing.duration) : null })
-      .eq("room", editing.room);
+    const base = { title: editing.title.trim() || "Untitled interview", candidate: editing.candidate.trim() || null };
+    let { error: err } = await sb.from("interviews").update({ ...base, duration_min: editing.duration ? Number(editing.duration) : null }).eq("room", editing.room);
+    // Database without the newest columns: still save title and candidate.
+    if (err && /duration_min/.test(err.message)) ({ error: err } = await sb.from("interviews").update(base).eq("room", editing.room));
     setSavingEdit(false);
     if (err) return setError("Could not save the changes. " + err.message);
     setEditing(null);
