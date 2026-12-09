@@ -68,6 +68,7 @@ export function analyze(roomId: string, updates: RawUpdate[], truncated: boolean
   const text = doc.getText("code");
   let prevT: number | null = null;
   let activeMs = 0;
+  let idleMs = 0; // gaps over 10 min: the room was simply left open
   let largeInserts = 0;
 
   for (const rec of updates) {
@@ -86,6 +87,7 @@ export function analyze(roomId: string, updates: RawUpdate[], truncated: boolean
     // Starter templates (seeded or swapped in by a language/problem change) are not pastes.
     if (inserted > 150 && !isUntouchedStarter(text.toString())) largeInserts++;
     if (prevT !== null && rec.t - prevT <= 60_000) activeMs += rec.t - prevT;
+    if (prevT !== null && rec.t - prevT > 600_000) idleMs += rec.t - prevT;
     prevT = rec.t;
   }
 
@@ -153,7 +155,7 @@ export function analyze(roomId: string, updates: RawUpdate[], truncated: boolean
   return {
     roomId,
     startedAt,
-    durationMin: round1((endedAt - startedAt) / 60_000),
+    durationMin: round1(Math.max(activeMs, endedAt - startedAt - idleMs) / 60_000),
     activeMin: round1(activeMs / 60_000),
     updateCount: updates.length,
     truncated,

@@ -36,8 +36,26 @@ const fmt = (ms: number) => {
   return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
 };
 
+/** Gaps over 30 s (someone left the room open) are shortened to 2 s so playback and the timeline stay usable. */
+export function compressIdle(ts: number[]): { times: number[]; skipped: number } {
+  const GAP = 30_000, KEEP = 2_000;
+  const out: number[] = [];
+  let shift = 0;
+  for (let i = 0; i < ts.length; i++) {
+    if (i > 0) {
+      const gap = ts[i] - ts[i - 1];
+      if (gap > GAP) shift += gap - KEEP;
+    }
+    out.push(ts[i] - shift);
+  }
+  return { times: out, skipped: shift };
+}
+
 export function ReplayView({ roomId }: { roomId: string }) {
   const [recs, setRecs] = useState<Rec[] | null>(null);
+  // Original timestamps, so event markers (which carry real times) can be placed on the idle-compressed timeline.
+  const [orig, setOrig] = useState<number[]>([]);
+  const [skippedMs, setSkippedMs] = useState(0);
   const [error, setError] = useState<string | null>(null);
   const [truncated, setTruncated] = useState(false);
   const [pos, setPos] = useState(0); // ms from start
@@ -86,7 +104,10 @@ export function ReplayView({ roomId }: { roomId: string }) {
         if (!res.ok) throw new Error(`Could not load the recording (${res.status}).`);
         const data = (await res.json()) as { updates: { t: number; u: string }[]; truncated?: boolean };
         if (off) return;
-        setRecs(data.updates.map((u) => ({ t: u.t, bytes: b64(u.u) })));
+        const { times, skipped } = compressIdle(data.updates.map((u) => u.t));
+        setOrig(data.updates.map((u) => u.t));
+        setSkippedMs(skipped);
+        setRecs(data.updates.map((u, i) => ({ t: times[i], bytes: b64(u.u) })));
         setTruncated(!!data.truncated);
       } catch (e) {
         if (!off) setError(e instanceof Error ? e.message : "Could not reach the recording service.");
@@ -111,15 +132,22 @@ export function ReplayView({ roomId }: { roomId: string }) {
     });
     const evs = (doc.getArray("events").toJSON() as Record<string, unknown>[]).filter((e) => e && typeof e.t === "number");
     const markers: Marker[] = [];
+    const cmap = (t: number) => {
+      let i = 0;
+      while (i + 1 < orig.length && orig[i + 1] <= t) i++;
+      const base = recs[i]?.t ?? 0;
+      const room = (recs[i + 1]?.t ?? base) - base;
+      return base + Math.min(Math.max(0, t - (orig[i] ?? t)), room);
+    };
     for (const e of evs) {
-      const t = e.t as number;
+      const t = cmap(e.t as number);
       if (e.type === "run") markers.push({ t, label: `Run · exit ${e.exitCode}`, tone: e.exitCode === 0 && !e.timedOut ? "info" : "bad" });
       else if (e.type === "grade") markers.push({ t, label: `Submit · ${e.verdict} ${e.passed}/${e.total}`, tone: e.verdict === "AC" ? "ok" : "bad" });
     }
     const language = String(doc.getMap("meta").get("language") ?? "javascript");
     doc.destroy();
     return { markers, language };
-  }, [recs]);
+  }, [recs, orig]);
 
   // Incremental playback state: apply forward, rebuild when scrubbing backwards.
   const state = useRef<{ doc: Y.Doc; applied: number } | null>(null);
@@ -304,7 +332,7 @@ export function ReplayView({ roomId }: { roomId: string }) {
                     </select>
                   </label>
                 </div>
-                <span className="font-mono text-xs text-muted">{fmt(pos)} / {fmt(duration)}</span>
+                <span className="font-mono text-xs text-muted">{fmt(pos)} / {fmt(duration)}{skippedMs > 0 && <span className="ml-2 text-subtle">· {Math.round(skippedMs / 60_000)} min idle skipped</span>}</span>
               </div>
               <div className="mt-3 flex flex-wrap gap-1.5">
                 {final.markers.map((m, i) => (

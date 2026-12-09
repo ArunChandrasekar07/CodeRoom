@@ -2,16 +2,22 @@ import {
   Activity,
   Bot,
   Boxes,
+  ClipboardList,
   Gauge,
   History,
+  Link2,
+  Lock,
   ShieldCheck,
   Users,
   Zap,
 } from "lucide-react";
+import type React from "react";
 import { Navbar } from "@/components/Navbar";
 import { RoomLauncher } from "@/components/RoomLauncher";
 import { HeroPreview } from "@/components/HeroPreview";
 import { Logo } from "@/components/Logo";
+import { ScrollEffects } from "@/components/ScrollEffects";
+import { CountUp } from "@/components/CountUp";
 import { SITE_DESCRIPTION, SITE_URL } from "@/lib/site";
 
 type Status = "Live" | "Building" | "Planned";
@@ -50,7 +56,25 @@ const features: { icon: typeof Users; title: string; body: string; status: Statu
   {
     icon: Zap,
     title: "Accounts and interview history",
-    body: "Interviewers sign in with email or Google, keep every interview with its replay and AI report, and delete them on demand. Candidates join with a link and never need an account.",
+    body: "Interviewers sign in with email or Google and keep every interview with its replay and AI report. Candidates join with a link and never need an account.",
+    status: "Live",
+  },
+  {
+    icon: ClipboardList,
+    title: "Interviewer toolkit",
+    body: "Private notes and a scorecard only you can see, an interview timer with a limit, a custom problem option, live join and paste notices, and End interview.",
+    status: "Live",
+  },
+  {
+    icon: Link2,
+    title: "Shareable reports",
+    body: "Create a revocable read-only link with the report and scorecard for a hiring manager. Your private notes and the candidate's code are never included.",
+    status: "Live",
+  },
+  {
+    icon: Lock,
+    title: "Private by default",
+    body: "Only rooms an interviewer created exist. Random codes do nothing, ended rooms close, and replays and history are owner-only with row-level security.",
     status: "Live",
   },
 ];
@@ -74,6 +98,7 @@ const roadmap = [
   { phase: "Phase 3", title: "Problems and grading", items: ["5 problems", "Hidden tests", "Signed verdicts"], done: true },
   { phase: "Phase 4", title: "Replay and AI report", items: ["Durable event log", "Timeline scrubber", "LLM or rule-based report"], done: true },
   { phase: "Phase 5", title: "Accounts and history", items: ["Supabase auth", "Interview dashboard", "Owner-only data (RLS)"], done: true },
+  { phase: "Phase 6", title: "Interview toolkit", items: ["Notes and scorecard", "Timer and end/reopen", "Share links, custom problems"], done: true },
 ];
 
 export default function Home() {
@@ -96,6 +121,7 @@ export default function Home() {
         }}
       />
       <Navbar />
+      <ScrollEffects />
       <main>
         {/* Hero */}
         <section className="relative overflow-hidden pb-24 pt-20 sm:pt-28">
@@ -123,12 +149,12 @@ export default function Home() {
         <section className="border-y border-line bg-surface/40">
           <div className="container-x grid grid-cols-2 gap-px py-10 text-center sm:grid-cols-4">
             {[
+              [<CountUp key="a" to={5} />, "Languages sandboxed"],
+              [<CountUp key="b" to={3} suffix=" s" />, "Hard execution timeout"],
+              [<CountUp key="c" to={0} />, "Signups for candidates"],
               ["CRDT", "Conflict-free sync"],
-              ["3 s", "Hard execution timeout"],
-              ["0", "Signups to join"],
-              ["WSS", "Encrypted transport in prod"],
-            ].map(([v, l]) => (
-              <div key={l} className="px-4 py-2">
+            ].map(([v, l], i) => (
+              <div key={String(l)} data-reveal="" style={{ "--d": `${i * 90}ms` } as React.CSSProperties} className="px-4 py-2">
                 <div className="font-mono text-2xl font-semibold text-white">{v}</div>
                 <div className="mt-1 text-xs text-muted">{l}</div>
               </div>
@@ -138,13 +164,13 @@ export default function Home() {
 
         {/* Features */}
         <section id="features" className="container-x scroll-mt-20 py-24">
-          <p className="eyebrow">Features</p>
-          <h2 className="mt-3 max-w-2xl text-3xl font-semibold tracking-tight text-white sm:text-4xl">
+          <p className="eyebrow" data-reveal="">Features</p>
+          <h2 data-reveal="" style={{ "--d": "80ms" } as React.CSSProperties} className="mt-3 max-w-2xl text-3xl font-semibold tracking-tight text-white sm:text-4xl">
             Everything a technical interview needs, nothing it does not
           </h2>
           <div className="mt-12 grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-            {features.map(({ icon: Icon, title, body, status }) => (
-              <article key={title} className="card group p-6 transition hover:border-brand/40 hover:bg-elevated/60">
+            {features.map(({ icon: Icon, title, body, status }, i) => (
+              <article key={title} data-reveal="" style={{ "--d": `${(i % 3) * 90}ms` } as React.CSSProperties} className="card group p-6 transition hover:border-brand/40 hover:bg-elevated/60">
                 <div className="flex items-center justify-between">
                   <span className="grid h-10 w-10 place-items-center rounded-lg border border-line bg-bg text-brand-soft transition group-hover:border-brand/40">
                     <Icon size={19} />
@@ -163,10 +189,10 @@ export default function Home() {
           <div className="container-x">
             <p className="eyebrow">How it works</p>
             <h2 className="mt-3 text-3xl font-semibold tracking-tight text-white sm:text-4xl">From link to hiring signal</h2>
-            <ol className="mt-12 grid gap-6 sm:grid-cols-2 lg:grid-cols-4">
+            <ol data-steps="" className="mt-12 grid gap-6 sm:grid-cols-2 lg:grid-cols-4">
               {steps.map((s) => (
-                <li key={s.n} className="relative border-l border-line pl-6">
-                  <span className="font-mono text-sm text-brand-soft">{s.n}</span>
+                <li key={s.n} className="step-item relative border-l-2 border-line pl-6">
+                  <span className="step-n font-mono text-sm text-brand-soft transition-colors">{s.n}</span>
                   <h3 className="mt-2 text-base font-semibold text-white">{s.title}</h3>
                   <p className="mt-2 text-sm leading-6 text-muted">{s.body}</p>
                 </li>
@@ -182,9 +208,9 @@ export default function Home() {
             Designed for correctness under concurrency
           </h2>
           <div className="mt-12 grid gap-4 lg:grid-cols-[1.2fr_1fr]">
-            <div className="card overflow-x-auto p-6">
+            <div data-reveal="left" className="card overflow-x-auto p-6">
               <pre className="font-mono text-[12.5px] leading-6 text-slate-300">
-{`Browser (Next.js + Monaco)
+{`Browser (Next.js + Monaco) ──► Supabase Auth + Postgres (RLS)
    │  Yjs updates + awareness
    ▼
 Sync server (WebSocket)  ──►  Room state (CRDT doc)
@@ -203,7 +229,7 @@ Next.js API routes
                 { icon: Gauge, t: "Bounded execution", b: "Every run has a wall-clock limit and output cap so a runaway loop cannot stall a room." },
                 { icon: ShieldCheck, t: "Isolation by design", b: "Untrusted code goes to containers with no network, not to the app server." },
               ].map(({ icon: Icon, t, b }) => (
-                <div key={t} className="card flex gap-4 p-5">
+                <div key={t} data-reveal="" className="card flex gap-4 p-5">
                   <Icon size={20} className="mt-0.5 shrink-0 text-accent" />
                   <div>
                     <h3 className="text-sm font-semibold text-white">{t}</h3>
@@ -220,9 +246,9 @@ Next.js API routes
           <div className="container-x">
             <p className="eyebrow">Roadmap</p>
             <h2 className="mt-3 text-3xl font-semibold tracking-tight text-white sm:text-4xl">Shipping in public</h2>
-            <div className="mt-12 grid gap-4 md:grid-cols-5">
-              {roadmap.map((r) => (
-                <div key={r.phase} className={`card p-5 ${r.done ? "border-accent/30" : ""}`}>
+            <div className="mt-12 grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+              {roadmap.map((r, i) => (
+                <div key={r.phase} data-reveal="scale" style={{ "--d": `${(i % 3) * 90}ms` } as React.CSSProperties} className={`card p-5 ${r.done ? "border-accent/30" : ""}`}>
                   <div className="flex items-center justify-between">
                     <span className="font-mono text-xs text-muted">{r.phase}</span>
                     {r.done && <span className="font-mono text-[11px] text-accent">shipped</span>}
@@ -240,7 +266,7 @@ Next.js API routes
         </section>
 
         {/* CTA */}
-        <section className="container-x py-24 text-center">
+        <section className="container-x py-24 text-center" data-reveal="">
           <h2 className="mx-auto max-w-2xl text-3xl font-semibold tracking-tight text-white sm:text-4xl">
             Open a room and invite someone in 10 seconds
           </h2>

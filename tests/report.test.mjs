@@ -256,3 +256,17 @@ test("gemini: unknown model falls through to the next; a bad key stops and the r
   assert.match(JSON.stringify(r2), /API key not valid/);
   assert.doesNotMatch(JSON.stringify(r2), /wrong-key-123/);
 });
+
+test("a room left open overnight does not inflate the duration", () => {
+  const doc = new Y.Doc();
+  const updates = [];
+  let t = T0;
+  doc.on("update", (u) => updates.push({ t, u: Buffer.from(u).toString("base64") }));
+  const code = doc.getText("code");
+  t = T0; code.insert(0, "a");
+  t = T0 + 2 * 60_000; code.insert(1, "b");
+  t = T0 + 950 * 60_000; code.insert(2, "c"); // left open, then touched next day
+  const f = analyze(ROOM, updates, false);
+  assert.ok(f.durationMin < 5, `duration should exclude the idle gap, got ${f.durationMin}`);
+  assert.ok(f.durationMin >= 2);
+});

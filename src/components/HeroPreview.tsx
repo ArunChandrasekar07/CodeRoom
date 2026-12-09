@@ -2,8 +2,8 @@
 export function HeroPreview() {
   return (
     <div className="relative mx-auto mt-16 w-full max-w-4xl animate-rise text-left [animation-delay:200ms]" aria-hidden>
-      <div className="absolute -inset-x-10 -top-10 h-72 rounded-full bg-brand/20 blur-[110px]" />
-      <div className="relative overflow-hidden rounded-2xl border border-line bg-surface shadow-[0_30px_120px_-30px_rgba(124,140,255,0.4)]">
+      <div className="hero-glow absolute -inset-x-10 -top-10 h-72 rounded-full bg-brand/20 blur-[110px]" />
+      <div className="hero-tilt relative overflow-hidden rounded-2xl border border-line bg-surface shadow-[0_30px_120px_-30px_rgba(124,140,255,0.4)]">
         <div className="flex items-center justify-between border-b border-line bg-elevated/60 px-4 py-3">
           <div className="flex items-center gap-1.5">
             <span className="h-2.5 w-2.5 rounded-full bg-[#ff5f57]" />

@@ -81,3 +81,48 @@ body {
   scrollbar-width: thin;
   scrollbar-color: #232838 transparent;
 }
+
+/* ---------- Landing page scroll interactions (progressive: nothing is hidden without JS or with reduced motion) ---------- */
+@media (scripting: enabled) and (prefers-reduced-motion: no-preference) {
+  [data-reveal] {
+    opacity: 0;
+    transform: translateY(28px);
+    transition: opacity 0.7s cubic-bezier(0.2, 0.7, 0.2, 1) var(--d, 0ms), transform 0.7s cubic-bezier(0.2, 0.7, 0.2, 1) var(--d, 0ms);
+  }
+  [data-reveal][data-in] {
+    opacity: 1;
+    transform: none;
+  }
+  [data-reveal="left"] {
+    transform: translateX(-28px);
+  }
+  [data-reveal="scale"] {
+    transform: scale(0.96);
+  }
+  .hero-tilt {
+    transform: perspective(1400px) translateY(calc(var(--hero, 0) * -36px)) rotateX(calc((1 - var(--hero, 0)) * 9deg)) scale(calc(0.965 + var(--hero, 0) * 0.035));
+    transform-origin: 50% 0;
+    will-change: transform;
+  }
+  .hero-glow {
+    transform: translateY(calc(var(--hero, 0) * 60px));
+    opacity: calc(1 - var(--hero, 0) * 0.6);
+  }
+}
+
+html[data-scrolled] .site-header {
+  background-color: rgb(var(--bg-rgb, 8 9 12) / 0.9);
+  box-shadow: 0 8px 30px -12px rgba(0, 0, 0, 0.6);
+}
+
+.step-item {
+  transition: border-color 0.4s, opacity 0.4s;
+  opacity: 0.55;
+}
+.step-item[data-active] {
+  border-color: rgb(124 140 255);
+  opacity: 1;
+}
+.step-item[data-active] .step-n {
+  color: rgb(45 212 191);
+}

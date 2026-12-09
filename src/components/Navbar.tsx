@@ -1,28 +1,16 @@
 import Link from "next/link";
 import { Logo } from "./Logo";
 import { AuthNav } from "./auth/AuthNav";
-
-const links = [
-  { href: "#features", label: "Features" },
-  { href: "#how", label: "How it works" },
-  { href: "#architecture", label: "Architecture" },
-  { href: "#roadmap", label: "Roadmap" },
-];
+import { NavLinks } from "./NavLinks";
 
 export function Navbar() {
   return (
-    <header className="sticky top-0 z-40 border-b border-line/60 bg-bg/70 backdrop-blur-xl">
+    <header className="site-header sticky top-0 z-40 border-b border-line/60 bg-bg/70 backdrop-blur-xl transition-shadow duration-300">
       <div className="container-x flex h-16 items-center justify-between">
         <Link href="/" aria-label="CodeRoom home">
           <Logo />
         </Link>
-        <nav className="hidden items-center gap-8 md:flex" aria-label="Primary">
-          {links.map((l) => (
-            <a key={l.href} href={l.href} className="text-sm text-muted transition hover:text-white">
-              {l.label}
-            </a>
-          ))}
-        </nav>
+        <NavLinks />
         <div className="flex items-center gap-2.5">
           <a
             href="https://github.com/ArunChandrasekar07/CodeRoom"
