@@ -140,9 +140,9 @@ common wrong paths (`/join/<id>`, `/signin`, `/app`, ...) redirect to the right 
 
 ## Measured (2-vCPU sandbox, everything on one machine, `node scripts/loadtest.mjs`)
 
-- Runner, 60 Python runs at concurrency 8 (runner concurrency 2): 85 req/s, p50 88 ms, p95 119 ms, no failures.
-- Sync server, 20 rooms x 4 clients: every edit reached the other 3 clients with p50 0.1 ms, p95 1.1 ms (loopback, so network latency is not included).
-- Per-IP WebSocket cap (`MAX_CONN_PER_IP`, default 30) rejected connections beyond 30 from one address, as designed.
+- Runner, 60 Python runs at concurrency 8 (runner concurrency 2, namespace isolation): 50 req/s, p50 132 ms, p95 321 ms, no failures, no 429s.
+- Sync server, 20 rooms x 4 clients: every edit reached the other 3 clients with p50 0.1 ms, p95 0.7 ms (loopback, so network latency is not included).
+- Per-IP WebSocket cap (`MAX_CONN_PER_IP`, default 30): of 80 test clients from one address, 30 connected and the rest were rejected, as designed (the sync figure above is for those 30).
 
 ## Project layout
 
