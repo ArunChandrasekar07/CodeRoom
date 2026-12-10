@@ -26,7 +26,7 @@ body {
 /* Utility layer */
 @layer components {
   .container-x {
-    @apply mx-auto w-full max-w-6xl px-5 sm:px-8;
+    @apply mx-auto w-full max-w-6xl px-5 sm:px-8 2xl:max-w-7xl min-[1800px]:max-w-[1440px];
   }
   .btn {
     @apply inline-flex shrink-0 items-center justify-center gap-2 whitespace-nowrap rounded-lg px-4 py-2.5 text-sm font-medium transition
