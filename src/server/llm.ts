@@ -1,0 +1,116 @@
+// Minimal JSON-mode LLM caller shared by the AI features (problem generator, interviewer copilot).
+// Tries Gemini (with model fallbacks) and then Groq. Keys stay on the server.
+
+type Env = Record<string, string | undefined>;
+type FetchLike = typeof fetch;
+
+export class LlmError extends Error {
+  status?: number;
+  constructor(msg: string, status?: number) {
+    super(msg);
+    this.status = status;
+  }
+}
+
+export interface AskOptions {
+  maxTokens?: number;
+  temperature?: number;
+  timeoutMs?: number;
+}
+
+export const hasProvider = (env: Env = process.env) => !!(env.GEMINI_API_KEY || env.GROQ_API_KEY);
+
+async function failure(provider: string, res: Response): Promise<LlmError> {
+  let detail = "";
+  try {
+    const j = (await res.json()) as { error?: { message?: string } | string };
+    const m = typeof j.error === "string" ? j.error : j.error?.message;
+    if (m) detail = ": " + m.replace(/\s+/g, " ").slice(0, 140);
+  } catch {}
+  return new LlmError(`${provider} http ${res.status}${detail}`, res.status);
+}
+
+async function gemini(system: string, user: string, env: Env, doFetch: FetchLike, o: AskOptions): Promise<string> {
+  const base = env.GEMINI_BASE_URL || "https://generativelanguage.googleapis.com";
+  const models = [...new Set([env.GEMINI_MODEL, "gemini-flash-latest", "gemini-2.5-flash", "gemini-2.0-flash"].filter(Boolean) as string[])];
+  let last: Error = new LlmError("gemini: no model tried");
+  for (const model of models) {
+    try {
+      const res = await doFetch(`${base}/v1beta/models/${model}:generateContent`, {
+        method: "POST",
+        headers: { "content-type": "application/json", "x-goog-api-key": env.GEMINI_API_KEY! },
+        body: JSON.stringify({
+          systemInstruction: { parts: [{ text: system }] },
+          contents: [{ role: "user", parts: [{ text: user }] }],
+          generationConfig: { responseMimeType: "application/json", temperature: o.temperature ?? 0.4, maxOutputTokens: o.maxTokens ?? 8192 },
+        }),
+        signal: AbortSignal.timeout(o.timeoutMs ?? 45_000),
+      });
+      if (!res.ok) throw await failure(`gemini(${model})`, res);
+      const body = (await res.json()) as { candidates?: { content?: { parts?: { text?: string }[] } }[] };
+      const text = body.candidates?.[0]?.content?.parts?.map((p) => p.text ?? "").join("");
+      if (!text) throw new LlmError(`gemini(${model}) returned no text`);
+      return text;
+    } catch (err) {
+      last = err as Error;
+      const st = (err as LlmError).status;
+      if (st === 401 || st === 403 || st === 429) break;
+    }
+  }
+  throw last;
+}
+
+async function groq(system: string, user: string, env: Env, doFetch: FetchLike, o: AskOptions): Promise<string> {
+  const base = env.GROQ_BASE_URL || "https://api.groq.com/openai/v1";
+  const res = await doFetch(`${base}/chat/completions`, {
+    method: "POST",
+    headers: { "content-type": "application/json", authorization: `Bearer ${env.GROQ_API_KEY}` },
+    body: JSON.stringify({
+      model: env.GROQ_MODEL || "openai/gpt-oss-120b",
+      messages: [
+        { role: "system", content: system },
+        { role: "user", content: user },
+      ],
+      temperature: o.temperature ?? 0.4,
+      max_completion_tokens: Math.min(o.maxTokens ?? 4000, 6000),
+      response_format: { type: "json_object" },
+    }),
+    signal: AbortSignal.timeout(o.timeoutMs ?? 45_000),
+  });
+  if (!res.ok) throw await failure("groq", res);
+  const body = (await res.json()) as { choices?: { message?: { content?: string } }[] };
+  const text = body.choices?.[0]?.message?.content;
+  if (!text) throw new LlmError("groq returned no text");
+  return text;
+}
+
+/** Returns the raw JSON text from the first provider that answers. Throws LlmError listing why each failed. */
+export async function askJson(system: string, user: string, env: Env = process.env, doFetch: FetchLike = fetch, o: AskOptions = {}): Promise<string> {
+  const order: ("gemini" | "groq")[] = [];
+  if (env.GEMINI_API_KEY) order.push("gemini");
+  if (env.GROQ_API_KEY) order.push("groq");
+  if (order.length === 0) throw new LlmError("No AI provider is configured (set GEMINI_API_KEY or GROQ_API_KEY).");
+  const errors: string[] = [];
+  for (const p of order) {
+    try {
+      return p === "gemini" ? await gemini(system, user, env, doFetch, o) : await groq(system, user, env, doFetch, o);
+    } catch (err) {
+      errors.push(`${p}: ${(err as Error).message}`);
+    }
+  }
+  throw new LlmError(errors.join("; ").slice(0, 400));
+}
+
+/** Pulls a JSON object out of a model reply, tolerating code fences or stray prose. */
+export function extractJson(raw: string): Record<string, unknown> {
+  let s = raw.trim();
+  s = s.replace(/^```(?:json)?\s*/i, "").replace(/\s*```$/, "");
+  const a = s.indexOf("{");
+  const b = s.lastIndexOf("}");
+  if (a < 0 || b <= a) throw new LlmError("The AI reply was not valid JSON.");
+  try {
+    const v = JSON.parse(s.slice(a, b + 1));
+    if (v && typeof v === "object" && !Array.isArray(v)) return v as Record<string, unknown>;
+  } catch {}
+  throw new LlmError("The AI reply was not valid JSON.");
+}

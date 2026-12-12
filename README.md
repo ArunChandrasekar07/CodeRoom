@@ -25,6 +25,7 @@ code live with cursors, run it, and see shared output. No signup is required to 
 | HMAC-signed grade proofs, so report generation can reject forged results | **Live** |
 | Durable per-room event log (survives restarts), session replay with scrubber | **Live** |
 | AI report (Gemini or Groq) with rule-based fallback; advisory only, no hire / no-hire verdict | **Live** |
+| AI problem generator with sandbox-verified hidden tests, and an interviewer-only AI copilot | **Live** |
 | Accounts (email + Google), interviewer dashboard, saved replays and reports, delete-on-demand; owner-only data enforced by Postgres row level security | **Live** |
 
 ## Architecture
@@ -181,7 +182,9 @@ Only interviewers sign in. A room exists only if an interviewer created it from 
 - **Names and roles:** candidates enter their name once when they open the invite link; the interviewer joins under their account name. Avatars are labelled interviewer / candidate.
 - **Private notes and scorecard:** an owner-only Notes tab (ratings, recommendation, free text) autosaves to the interview row under owner-only row security. The candidate never receives it.
 - **Timer:** set a time limit (30/45/60/90 min) when creating or editing an interview, then press Start timer in the room. Everyone sees the clock; it turns amber and then red.
-- **Interviewer-only problem choice,** including a **custom problem** (title and statement shared with the candidate; grading is for the built-in problems only). This is enforced in the interface; the shared document itself is not a security boundary.
+- **Interviewer-only problem choice,** including a **custom problem** (title and statement shared with the candidate; hand-written problems are run-only, grading needs a built-in or AI-generated problem). This is enforced in the interface; the shared document itself is not a security boundary.
+- **AI problem generator:** describe a topic and difficulty. The model writes the problem, a Python reference solution and test *inputs*. The server runs the reference solution in the sandbox: it is rejected if it disagrees with its own examples, and the expected outputs come from that run, not from the model. Tests the reference cannot answer are dropped, and at least 4 must survive. The verified suite is encrypted (AES-256-GCM, bound to the room) before it enters the shared room state, so candidates can submit against it but cannot read it.
+- **AI copilot:** an owner-only tab that reads the candidate's current code and suggests observations and follow-up questions. It is on demand, rate-limited, and nothing is written to the shared room. Both AI features are interviewer-only on the server and need `GEMINI_API_KEY` or `GROQ_API_KEY`.
 - **Live notices** for the interviewer: candidate joined or left, and large pastes.
 - **Share a report:** on the replay page, create a revocable read-only link (`/r/<token>`) with the report and scorecard. Notes and code are never included.
 - **Edit later:** change title, candidate and time limit from the dashboard.

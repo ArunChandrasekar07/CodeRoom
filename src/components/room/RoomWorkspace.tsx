@@ -20,13 +20,14 @@ import { isBusy, type Busy, type SharedGrade, type SharedRun } from "@/lib/share
 import type { Grade } from "@/server/judge";
 import { ProblemPanel, type CustomProblem } from "./ProblemPanel";
 import { NotesPanel } from "./NotesPanel";
+import { CopilotPanel } from "./CopilotPanel";
 import { formatClock } from "@/lib/scorecard";
 import { ConsolePanel, TestsPanel } from "./ResultPanels";
 
 setupMonaco();
 
 type Status = "connecting" | "connected" | "disconnected";
-type Tab = "problem" | "console" | "tests" | "notes";
+type Tab = "problem" | "console" | "tests" | "notes" | "copilot";
 interface Peer {
   id: number;
   name: string;
@@ -412,24 +413,27 @@ export function RoomWorkspace({ roomId, identity: idProp, isOwner, canControl, d
 
   const submit = async () => {
     if (ended) return;
-    if (busyNow || !editor || !problem) return;
+    const suite = !problem ? custom?.suite : undefined;
+    if (busyNow || !editor || (!problem && !suite)) return;
     const code = ydoc.getText("code").toString();
     if (!code.trim()) return showNotice("Write some code first.");
     setTab("tests");
     setBusyFlag("grade");
-    const base = { by: identity.name, at: Date.now(), problemId: problem.id, language };
+    const base = { by: identity.name, at: Date.now(), problemId: problem?.id ?? "ai-custom", language };
     let shared: SharedGrade;
     let proof: { ts: number; codeHash: string; sig: string } | null = null;
+    let signedProblemId = problem?.id ?? "ai-custom";
     try {
       const res = await fetch("/api/grade", {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ problemId: problem.id, language, code, roomId }),
+        body: JSON.stringify({ problemId: problem?.id, suite, language, code, roomId }),
       });
       const data = await res.json().catch(() => ({}));
       if (res.ok) {
         shared = { ...base, grade: data.grade as Grade };
         proof = data.proof;
+        if (typeof data.problemId === "string") signedProblemId = data.problemId;
       } else {
         shared = { ...base, error: res.status === 503 ? "The grader is not available right now (runner service offline)." : data.error || `Grading failed (${res.status}).` };
       }
@@ -443,7 +447,7 @@ export function RoomWorkspace({ roomId, identity: idProp, isOwner, canControl, d
           {
             t: Date.now(),
             type: "grade",
-            problemId: problem.id,
+            problemId: signedProblemId,
             language,
             verdict: shared.grade.verdict,
             passed: shared.grade.passed,
@@ -485,7 +489,7 @@ export function RoomWorkspace({ roomId, identity: idProp, isOwner, canControl, d
     { id: "problem", label: "Problem" },
     { id: "console", label: "Console" },
     { id: "tests", label: "Tests" },
-    ...(isOwner ? [{ id: "notes" as Tab, label: "Notes" }] : []),
+    ...(isOwner ? [{ id: "notes" as Tab, label: "Notes" }, { id: "copilot" as Tab, label: "AI" }] : []),
   ];
 
   return (
@@ -604,9 +608,9 @@ export function RoomWorkspace({ roomId, identity: idProp, isOwner, canControl, d
           </button>
           <button
             onClick={submit}
-            disabled={busyNow || !editor || !problem || ended}
+            disabled={busyNow || !editor || (!problem && !custom?.suite) || ended}
             className="btn-primary !py-1.5 text-xs"
-            title={problem ? "Grade against hidden tests" : "Pick a problem to submit"}
+            title={problem || custom?.suite ? "Grade against hidden tests" : "Pick a problem to submit"}
           >
             <Send size={13} /> {iAmBusy && busy?.kind === "grade" ? "Grading…" : "Submit"}
           </button>
@@ -662,11 +666,22 @@ export function RoomWorkspace({ roomId, identity: idProp, isOwner, canControl, d
             {tab === "problem" && <div className="h-full overflow-auto"><ProblemPanel problem={problem ?? null} custom={custom} /></div>}
             {tab === "console" && <ConsolePanel run={lastRun} stdin={stdin} onStdin={setStdin} running={busyNow && busy?.kind === "run"} />}
             {tab === "notes" && isOwner && <NotesPanel roomId={roomId} initial={details} />}
+            {tab === "copilot" && isOwner && (
+              <CopilotPanel
+                roomId={roomId}
+                getContext={() => ({
+                  code: ydoc.getText("code").toString(),
+                  language,
+                  problemTitle: problem?.title ?? custom?.title,
+                  problemStatement: problem?.statement ?? custom?.statement,
+                })}
+              />
+            )}
             {tab === "tests" && <TestsPanel result={lastGrade} grading={busyNow && busy?.kind === "grade"} />}
           </div>
         </aside>
       </div>
-      {customOpen && canControl && <CustomProblemDialog initial={custom} onCancel={() => setCustomOpen(false)} onSave={saveCustom} />}
+      {customOpen && canControl && <CustomProblemDialog roomId={roomId} minutes={limitMin} initial={custom} onCancel={() => setCustomOpen(false)} onSave={saveCustom} />}
     </div>
   );
 }
@@ -693,31 +708,91 @@ function TimerChip({ startedAt, now, limitMin, canStart, onStart }: { startedAt:
   );
 }
 
-function CustomProblemDialog({ initial, onCancel, onSave }: { initial: CustomProblem | null; onCancel: () => void; onSave: (c: CustomProblem) => void }) {
+function CustomProblemDialog({ roomId, minutes, initial, onCancel, onSave }: { roomId: string; minutes: number | null; initial: CustomProblem | null; onCancel: () => void; onSave: (c: CustomProblem) => void }) {
+  const { token } = useAuth();
   const [title, setTitle] = useState(initial?.title ?? "");
   const [statement, setStatement] = useState(initial?.statement ?? "");
   const [input, setInput] = useState(initial?.input ?? "");
   const [output, setOutput] = useState(initial?.output ?? "");
+  const [extra, setExtra] = useState<Pick<CustomProblem, "difficulty" | "constraints" | "examples" | "suite" | "tests"> | null>(
+    initial?.suite ? { difficulty: initial.difficulty, constraints: initial.constraints, examples: initial.examples, suite: initial.suite, tests: initial.tests } : null
+  );
+  const [topic, setTopic] = useState("");
+  const [diff, setDiff] = useState<"Easy" | "Medium" | "Hard">("Medium");
+  const [genBusy, setGenBusy] = useState(false);
+  const [genErr, setGenErr] = useState<string | null>(null);
   const ok = title.trim().length > 0 && statement.trim().length > 0;
   const field = "w-full rounded-lg border border-line bg-bg px-3 py-2 text-sm text-white placeholder:text-subtle focus:border-brand/60 focus:outline-none focus:ring-2 focus:ring-brand/30";
+
+  const generate = async () => {
+    setGenBusy(true);
+    setGenErr(null);
+    try {
+      const res = await fetch("/api/generate", {
+        method: "POST",
+        headers: { "content-type": "application/json", ...(token ? { authorization: `Bearer ${token}` } : {}) },
+        body: JSON.stringify({ roomId, topic, difficulty: diff, minutes }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || `Generation failed (${res.status}).`);
+      const p = data.problem as CustomProblem;
+      setTitle(p.title);
+      setStatement(p.statement);
+      setInput(p.input);
+      setOutput(p.output);
+      setExtra({ difficulty: p.difficulty, constraints: p.constraints, examples: p.examples, suite: p.suite, tests: p.tests });
+    } catch (e) {
+      setGenErr((e as Error).message);
+    } finally {
+      setGenBusy(false);
+    }
+  };
+
   return (
-    <div className="fixed inset-0 z-50 grid place-items-center bg-black/60 p-4" role="dialog" aria-modal="true" aria-label="Custom problem">
+    <div className="fixed inset-0 z-50 grid place-items-center overflow-y-auto bg-black/60 p-4" role="dialog" aria-modal="true" aria-label="Custom problem">
       <form
         className="card w-full max-w-lg space-y-3 p-5"
         onSubmit={(e) => {
           e.preventDefault();
-          if (ok) onSave({ title: title.trim().slice(0, 100), statement: statement.trim().slice(0, 4000), input: input.trim().slice(0, 1000), output: output.trim().slice(0, 1000) });
+          if (ok)
+            onSave({
+              title: title.trim().slice(0, 100),
+              statement: statement.trim().slice(0, 4000),
+              input: input.trim().slice(0, 1000),
+              output: output.trim().slice(0, 1000),
+              ...(extra ?? {}),
+            });
         }}
       >
         <h2 className="text-lg font-semibold text-white">Custom problem</h2>
-        <p className="text-xs text-muted">Your own question. Candidates can run code with custom input; automatic grading is only available for the built-in problems.</p>
-        <input className={field} value={title} onChange={(e) => setTitle(e.target.value)} maxLength={100} placeholder="Title, for example: Design an LRU cache" autoFocus />
+        <div className="space-y-2 rounded-lg border border-brand/30 bg-brand/5 p-3">
+          <p className="text-xs font-medium text-white">Generate with AI</p>
+          <p className="text-xs text-muted">Describe what you want. The AI writes the problem and a reference solution; the server runs it to verify the hidden tests before you share anything.</p>
+          <div className="flex gap-2">
+            <input className={field} value={topic} onChange={(e) => setTopic(e.target.value)} maxLength={300} placeholder="e.g. sliding window on strings" aria-label="Topic" disabled={genBusy} />
+            <select className={`${field} !w-28 shrink-0`} value={diff} onChange={(e) => setDiff(e.target.value as typeof diff)} aria-label="Difficulty" disabled={genBusy}>
+              <option>Easy</option>
+              <option>Medium</option>
+              <option>Hard</option>
+            </select>
+          </div>
+          <div className="flex items-center justify-between gap-2">
+            <span className="min-h-4 text-xs text-muted" role="status">
+              {genBusy ? "Writing the problem and verifying tests (up to a minute)…" : genErr ? <span className="text-red-300">{genErr}</span> : extra?.suite ? <span className="text-accent">✓ {extra.tests} verified hidden tests attached. Edit the text below if you like.</span> : ""}
+            </span>
+            <button type="button" onClick={generate} disabled={genBusy || topic.trim().length < 3} className="btn-ghost shrink-0 !py-1.5 text-xs">
+              {genBusy ? "Generating…" : extra?.suite ? "Regenerate" : "Generate"}
+            </button>
+          </div>
+        </div>
+        <p className="text-xs text-muted">Or write your own. Hand-written problems can be run with custom input; automatic grading needs the AI generator or a built-in problem.</p>
+        <input className={field} value={title} onChange={(e) => setTitle(e.target.value)} maxLength={100} placeholder="Title, for example: Design an LRU cache" />
         <textarea className={`${field} h-32 resize-y`} value={statement} onChange={(e) => setStatement(e.target.value)} maxLength={4000} placeholder="Problem statement" />
         <textarea className={`${field} h-16 resize-y`} value={input} onChange={(e) => setInput(e.target.value)} maxLength={1000} placeholder="Input format (optional)" />
         <textarea className={`${field} h-16 resize-y`} value={output} onChange={(e) => setOutput(e.target.value)} maxLength={1000} placeholder="Expected output (optional)" />
         <div className="flex justify-end gap-2">
           <button type="button" onClick={onCancel} className="btn-ghost text-xs">Cancel</button>
-          <button type="submit" disabled={!ok} className="btn-primary text-xs">Share with candidate</button>
+          <button type="submit" disabled={!ok || genBusy} className="btn-primary text-xs">Share with candidate</button>
         </div>
       </form>
     </div>
@@ -733,6 +808,17 @@ function parseCustom(v: unknown): CustomProblem | null {
     statement: o.statement.slice(0, 4000),
     input: typeof o.input === "string" ? o.input.slice(0, 1000) : "",
     output: typeof o.output === "string" ? o.output.slice(0, 1000) : "",
+    difficulty: o.difficulty === "Easy" || o.difficulty === "Medium" || o.difficulty === "Hard" ? o.difficulty : undefined,
+    constraints: Array.isArray(o.constraints) ? o.constraints.filter((c) => typeof c === "string").slice(0, 6).map((c) => String(c).slice(0, 200)) : undefined,
+    examples: Array.isArray(o.examples)
+      ? o.examples
+          .map((e) => e as Record<string, unknown>)
+          .filter((e) => typeof e?.input === "string" && typeof e?.output === "string")
+          .slice(0, 3)
+          .map((e) => ({ input: String(e.input).slice(0, 1500), output: String(e.output).slice(0, 1500) }))
+      : undefined,
+    suite: typeof o.suite === "string" && o.suite.length < 60_000 ? o.suite : undefined,
+    tests: typeof o.tests === "number" ? o.tests : undefined,
   };
 }
 

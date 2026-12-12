@@ -1,0 +1,132 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { extractJson } from "../src/server/llm.ts";
+import { parseDraft, verifyDraft, generateProblem, sealSuite, openSuite, suiteId, GenError } from "../src/server/generate.ts";
+import { parseCopilot, buildCopilotMessage } from "../src/server/copilot.ts";
+
+process.env.SIGNING_SECRET = "ai-test-secret";
+const ROOM = "abc-234-xyz";
+
+const draftObj = (over = {}) => ({
+  title: "Sum of two",
+  statement: "Print a plus b.",
+  input: "One line: a and b.",
+  output: "Their sum.",
+  constraints: ["|a|, |b| <= 1000"],
+  examples: [
+    { input: "1 2\n", output: "3" },
+    { input: "-5 5\n", output: "0" },
+  ],
+  referenceSolution: "a,b=map(int,input().split())\nprint(a+b)",
+  tests: [1, 2, 3, 4, 5, 6].map((i) => ({ name: `t${i}`, input: `${i} ${i * 2}\n` })),
+  ...over,
+});
+
+// A fake sandbox: "runs" the reference solution as a+b.
+const run = (stdout, extra = {}) => ({ stdout, stderr: "", exitCode: 0, signal: null, timedOut: false, truncated: false, timeMs: 1, ...extra });
+const sumExec = async (_lang, _code, inputs) => ({
+  compile: null,
+  results: inputs.map((i) => {
+    const [a, b] = i.trim().split(/\s+/).map(Number);
+    return run(String(a + b) + "\n");
+  }),
+});
+
+test("extractJson tolerates fences and prose", () => {
+  assert.deepEqual(extractJson('```json\n{"a":1}\n```'), { a: 1 });
+  assert.deepEqual(extractJson('Sure! {"a":2} done'), { a: 2 });
+  assert.throws(() => extractJson("no json here"));
+});
+
+test("parseDraft validates and normalises", () => {
+  const d = parseDraft(JSON.stringify(draftObj()));
+  assert.equal(d.tests.length, 6);
+  assert.ok(d.tests.every((t) => t.input.endsWith("\n")));
+  assert.throws(() => parseDraft(JSON.stringify(draftObj({ referenceSolution: "" }))), GenError);
+  assert.throws(() => parseDraft(JSON.stringify(draftObj({ tests: [{ name: "x", input: "1 1" }] }))), GenError);
+  assert.throws(() => parseDraft(JSON.stringify(draftObj({ examples: [] }))), GenError);
+});
+
+test("parseDraft drops duplicate and oversized tests", () => {
+  const big = "9".repeat(2500);
+  const d = parseDraft(JSON.stringify(draftObj({ tests: [...Array(5).fill({ name: "same", input: "1 1\n" }), { name: "big", input: big }, ...[2, 3, 4, 5].map((i) => ({ name: `n${i}`, input: `${i} 1\n` }))] })));
+  assert.equal(d.tests.length, 5); // one "1 1", four distinct; the oversized one is gone
+});
+
+test("verifyDraft takes expected outputs from the reference run, not the model", async () => {
+  const { problem, cases } = await verifyDraft(parseDraft(JSON.stringify(draftObj())), sumExec);
+  assert.equal(cases.length, 6);
+  assert.deepEqual(cases[0], { name: "t1", input: "1 2\n", expected: "3" });
+  assert.equal("referenceSolution" in problem, false);
+  assert.equal("tests" in problem, false);
+});
+
+test("verifyDraft rejects a reference that disagrees with its own example", async () => {
+  const bad = draftObj({ examples: [{ input: "1 2\n", output: "4" }] });
+  await assert.rejects(verifyDraft(parseDraft(JSON.stringify(bad)), sumExec), /disagrees with example 1/);
+});
+
+test("verifyDraft drops tests the reference cannot answer and needs 4 left", async () => {
+  const flaky = async (l, c, inputs) => {
+    const r = await sumExec(l, c, inputs);
+    r.results[2 + 0] = run("", { exitCode: 1 }); // first hidden test (after 2 examples) crashes
+    return r;
+  };
+  const v = await verifyDraft(parseDraft(JSON.stringify(draftObj())), flaky);
+  assert.equal(v.cases.length, 5);
+  const veryFlaky = async (l, c, inputs) => {
+    const r = await sumExec(l, c, inputs);
+    for (let i = 2; i < 5; i++) r.results[i] = run("", { timedOut: true });
+    return r;
+  };
+  await assert.rejects(verifyDraft(parseDraft(JSON.stringify(draftObj())), veryFlaky), /Fewer than 4/);
+});
+
+test("verifyDraft rejects a reference that does not compile", async () => {
+  const exec = async () => ({ compile: { ok: false, stderr: "boom", timedOut: false }, results: [] });
+  await assert.rejects(verifyDraft(parseDraft(JSON.stringify(draftObj())), exec), /did not compile/);
+});
+
+test("sealed suite round-trips, is bound to the room, and hides the tests", () => {
+  const cases = [1, 2, 3, 4].map((i) => ({ name: `c${i}`, input: `${i} 0\n`, expected: String(i) }));
+  const tok = sealSuite(ROOM, cases);
+  assert.deepEqual(openSuite(tok, ROOM), cases);
+  assert.equal(openSuite(tok, "zzz-222-aaa"), null);
+  assert.equal(Buffer.from(tok, "base64url").toString("latin1").includes("expected"), false);
+  const flipped = tok.slice(0, -3) + (tok.endsWith("AAA") ? "BBB" : "AAA");
+  assert.equal(openSuite(flipped, ROOM), null);
+  assert.equal(openSuite("not-a-token", ROOM), null);
+  assert.match(suiteId(tok), /^ai-[0-9a-f]{10}$/);
+});
+
+test("generateProblem retries once with feedback, then succeeds", async () => {
+  const replies = [JSON.stringify(draftObj({ examples: [{ input: "1 2\n", output: "99" }] })), JSON.stringify(draftObj())];
+  const prompts = [];
+  const doFetch = async (_url, init) => {
+    prompts.push(JSON.parse(init.body).contents[0].parts[0].text);
+    return new Response(JSON.stringify({ candidates: [{ content: { parts: [{ text: replies.shift() }] } }] }), { status: 200 });
+  };
+  const out = await generateProblem("addition", "Easy", 20, sumExec, { GEMINI_API_KEY: "k" }, doFetch);
+  assert.equal(out.attempts, 2);
+  assert.equal(out.cases.length, 6);
+  assert.match(prompts[1], /previous attempt was rejected/);
+});
+
+test("generateProblem gives up after two bad attempts", async () => {
+  const doFetch = async () => new Response(JSON.stringify({ candidates: [{ content: { parts: [{ text: "{}" }] } }] }), { status: 200 });
+  await assert.rejects(generateProblem("x", "Easy", null, sumExec, { GEMINI_API_KEY: "k" }, doFetch), /Could not produce a verified problem/);
+});
+
+test("generateProblem fails clearly without an AI key", async () => {
+  await assert.rejects(generateProblem("x", "Easy", null, sumExec, {}), /No AI provider/);
+});
+
+test("copilot: parse, limits and message building", () => {
+  const c = parseCopilot(JSON.stringify({ observations: ["a", "b", "c", "d", "e", ""], questions: [{ q: "Why a map?", why: "data structures" }, { q: "" }, ...Array(8).fill({ q: "more", why: "" })] }));
+  assert.equal(c.observations.length, 4);
+  assert.equal(c.questions.length, 5);
+  assert.throws(() => parseCopilot(JSON.stringify({ observations: [], questions: [] })));
+  const msg = buildCopilotMessage({ code: "x".repeat(9000), language: "python", problemTitle: "T" });
+  assert.ok(msg.length < 7000);
+  assert.match(msg, /Problem: T/);
+});

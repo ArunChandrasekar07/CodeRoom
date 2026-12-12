@@ -7,6 +7,13 @@ export interface CustomProblem {
   statement: string;
   input: string;
   output: string;
+  /** Set when the interviewer used the AI generator. */
+  difficulty?: "Easy" | "Medium" | "Hard";
+  constraints?: string[];
+  examples?: { input: string; output: string }[];
+  /** Sealed (encrypted) hidden tests. Opaque to everyone but the server. */
+  suite?: string;
+  tests?: number;
 }
 
 export function ProblemPanel({ problem, custom }: { problem: Problem | null; custom?: CustomProblem | null }) {
@@ -17,7 +24,30 @@ export function ProblemPanel({ problem, custom }: { problem: Problem | null; cus
         <p className="whitespace-pre-wrap">{custom.statement}</p>
         {custom.input && <Block title="Input">{custom.input}</Block>}
         {custom.output && <Block title="Output">{custom.output}</Block>}
-        <p className="text-xs text-subtle">Custom problem from the interviewer. Run your code from the Console tab.</p>
+        {custom.constraints && custom.constraints.length > 0 && (
+          <div>
+            <h3 className="mb-1.5 font-mono text-[11px] uppercase tracking-widest text-subtle">Constraints</h3>
+            <ul className="list-disc space-y-1 pl-5 text-muted">
+              {custom.constraints.map((c) => (
+                <li key={c}>{c}</li>
+              ))}
+            </ul>
+          </div>
+        )}
+        {custom.examples?.map((ex, i) => (
+          <div key={i}>
+            <h3 className="mb-1.5 font-mono text-[11px] uppercase tracking-widest text-subtle">Example {i + 1}</h3>
+            <div className="grid gap-2 sm:grid-cols-2">
+              <Code label="Input">{ex.input}</Code>
+              <Code label="Output">{ex.output}</Code>
+            </div>
+          </div>
+        ))}
+        <p className="text-xs text-subtle">
+          {custom.suite
+            ? `AI-generated problem. Submit grades your code against ${custom.tests ?? "several"} hidden tests that were checked against a reference solution.`
+            : "Custom problem from the interviewer. Run your code from the Console tab."}
+        </p>
       </div>
     );
   }
