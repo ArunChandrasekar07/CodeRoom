@@ -112,6 +112,10 @@ export function parseDraft(raw: string): Draft {
   };
 }
 
+// "[0, 1]" and "0 1" are the same answer written two ways; only the model's formatting differs.
+const tokens = (s: string) => s.replace(/[\[\](){},"'`]/g, " ").split(/\s+/).filter(Boolean).join(" ").toLowerCase();
+const clipShow = (s: string) => JSON.stringify(s.length > 80 ? s.slice(0, 80) + "…" : s);
+
 const ok = (r: CaseResult | undefined) => !!r && !r.timedOut && !r.truncated && r.exitCode === 0 && !r.signal;
 
 /** Runs the reference solution and turns the draft into a public problem plus a verified hidden suite. */
@@ -120,10 +124,15 @@ export async function verifyDraft(d: Draft, exec: ExecFn): Promise<{ problem: Ge
   const { compile, results } = await exec("python", d.referenceSolution, inputs);
   if (compile && !compile.ok) throw new GenError("The reference solution did not compile.");
 
-  d.examples.forEach((e, i) => {
+  // The examples shown to candidates use what the reference really prints, so the format always matches a working program.
+  const examples = d.examples.map((e, i) => {
     const r = results[i];
-    if (!ok(r)) throw new GenError(`The reference solution failed on example ${i + 1}.`);
-    if (normalizeOutput(r!.stdout) !== normalizeOutput(e.output)) throw new GenError(`The reference solution disagrees with example ${i + 1}.`);
+    if (!ok(r)) throw new GenError(`The reference solution failed on example ${i + 1} (input ${clipShow(e.input)}).`);
+    const got = normalizeOutput(r!.stdout);
+    if (got !== normalizeOutput(e.output) && tokens(got) !== tokens(e.output)) {
+      throw new GenError(`The reference solution disagrees with example ${i + 1}: for input ${clipShow(e.input)} it printed ${clipShow(got)} but the example says ${clipShow(e.output)}. Make the example match what the program prints.`);
+    }
+    return { input: e.input, output: got };
   });
 
   const cases: SuiteCase[] = [];
@@ -139,7 +148,7 @@ export async function verifyDraft(d: Draft, exec: ExecFn): Promise<{ problem: Ge
   const { referenceSolution: _drop, tests: _tests, ...problem } = d;
   void _drop;
   void _tests;
-  return { problem, cases };
+  return { problem: { ...problem, examples }, cases };
 }
 
 export interface GenerateResult {
@@ -159,7 +168,7 @@ export async function generateProblem(
 ): Promise<GenerateResult> {
   let feedback = "";
   let lastErr = "";
-  for (let attempt = 1; attempt <= 2; attempt++) {
+  for (let attempt = 1; attempt <= 3; attempt++) {
     const raw = await askJson(SYSTEM, buildPrompt(topic, difficulty, minutes) + feedback, env, doFetch, { temperature: 0.5, maxTokens: 8192, timeoutMs: 50_000 });
     let draft: Draft;
     try {

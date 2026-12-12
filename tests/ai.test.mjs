@@ -66,6 +66,18 @@ test("verifyDraft rejects a reference that disagrees with its own example", asyn
   await assert.rejects(verifyDraft(parseDraft(JSON.stringify(bad)), sumExec), /disagrees with example 1/);
 });
 
+test("verifyDraft accepts a formatting-only difference and shows the program's real output", async () => {
+  const exec = async (_l, _c, inputs) => ({ compile: null, results: inputs.map(() => run("0 1\n")) });
+  const d = draftObj({ examples: [{ input: "1\n", output: "[0, 1]" }], tests: [1, 2, 3, 4].map((i) => ({ name: "t" + i, input: i + "\n" })) });
+  const v = await verifyDraft(parseDraft(JSON.stringify(d)), exec);
+  assert.equal(v.problem.examples[0].output, "0 1");
+});
+
+test("verifyDraft tells the model what the reference printed when it disagrees", async () => {
+  const bad = draftObj({ examples: [{ input: "1 2\n", output: "4" }] });
+  await assert.rejects(verifyDraft(parseDraft(JSON.stringify(bad)), sumExec), /printed "3" but the example says "4"/);
+});
+
 test("verifyDraft drops tests the reference cannot answer and needs 4 left", async () => {
   const flaky = async (l, c, inputs) => {
     const r = await sumExec(l, c, inputs);
