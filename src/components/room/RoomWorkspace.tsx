@@ -606,10 +606,12 @@ export function RoomWorkspace({ roomId, identity: idProp, isOwner, canControl, d
           {!ended && (
             <VoiceControls awareness={provider?.awareness ?? null} myId={ydoc.clientID} role={isOwner ? "interviewer" : "candidate"} name={identity.name} captionsOn={captionsOn && !aiTalking} onCaptions={(on) => setCaptionsOn(on && !aiTalking)} onSay={onSay} />
           )}
-          <button onClick={copyLink} className="btn-ghost !py-1.5 text-xs" aria-label="Copy invite link">
-            {copied ? <Check size={14} className="text-accent" /> : <Copy size={14} />}
-            <span className="hidden sm:inline">{copied ? "Copied" : "Invite"}</span>
-          </button>
+          {isOwner && (
+            <button onClick={copyLink} className="btn-ghost !py-1.5 text-xs" aria-label="Copy invite link">
+              {copied ? <Check size={14} className="text-accent" /> : <Copy size={14} />}
+              <span className="hidden sm:inline">{copied ? "Copied" : "Invite"}</span>
+            </button>
+          )}
         </div>
       </header>
 
