@@ -90,6 +90,8 @@ export function RoomWorkspace({ roomId, identity: idProp, isOwner, canControl, d
   const [stdin, setStdin] = useState("");
   const [copied, setCopied] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
+  const [ask, setAsk] = useState<{ q: string; at: number } | null>(null);
+  const [dismissedAsk, setDismissedAsk] = useState<number>(0);
   const [custom, setCustom] = useState<CustomProblem | null>(null);
   const [customOpen, setCustomOpen] = useState(false);
   const [startedAt, setStartedAt] = useState<number | null>(null);
@@ -245,6 +247,8 @@ export function RoomWorkspace({ roomId, identity: idProp, isOwner, canControl, d
       setLastGrade((meta.get("lastGrade") as SharedGrade) ?? null);
       setBusy((meta.get("run") as Busy) ?? null);
       setCustom(parseCustom(meta.get("customProblem")));
+      const a = meta.get("ask") as { q?: unknown; at?: unknown } | undefined;
+      setAsk(a && typeof a.q === "string" && typeof a.at === "number" ? { q: a.q.slice(0, 300), at: a.at } : null);
       const st = meta.get("startedAt");
       setStartedAt(typeof st === "number" ? st : null);
       const lm = meta.get("limitMin");
@@ -411,6 +415,14 @@ export function RoomWorkspace({ roomId, identity: idProp, isOwner, canControl, d
     setBusyFlag(null);
   };
 
+  const sendAsk = (q: string) => {
+    const text = q.trim().slice(0, 300);
+    if (!text || ended) return;
+    meta.set("ask", { q: text, at: Date.now() });
+    events.push([{ t: Date.now(), type: "ask", q: text }]);
+  };
+  const clearAsk = () => meta.delete("ask");
+
   const submit = async () => {
     if (ended) return;
     const suite = !problem ? custom?.suite : undefined;
@@ -551,6 +563,17 @@ export function RoomWorkspace({ roomId, identity: idProp, isOwner, canControl, d
         </div>
       </header>
 
+      {ask && !ended && (isOwner || ask.at !== dismissedAsk) && (
+        <div role="status" className="flex flex-wrap items-center justify-center gap-x-3 gap-y-1 border-b border-brand/30 bg-brand/10 px-4 py-2 text-center text-sm text-slate-100">
+          <span>
+            <span className="font-semibold text-brand-soft">{isOwner ? "You asked:" : "Interviewer asks:"}</span> {ask.q}
+          </span>
+          <button type="button" onClick={isOwner ? clearAsk : () => setDismissedAsk(ask.at)} className="text-xs text-brand-soft underline">
+            {isOwner ? "Clear" : "Dismiss"}
+          </button>
+        </div>
+      )}
+
       {ended && (
         <div role="alert" className="flex flex-wrap items-center justify-center gap-x-3 gap-y-1 border-b border-amber-500/30 bg-amber-500/10 px-4 py-2 text-center text-sm text-amber-200">
           The interviewer has ended this interview. Thank you! Your code stays visible here (read-only).
@@ -669,6 +692,8 @@ export function RoomWorkspace({ roomId, identity: idProp, isOwner, canControl, d
             {tab === "copilot" && isOwner && (
               <CopilotPanel
                 roomId={roomId}
+                onSend={sendAsk}
+                sentQ={ask?.q ?? null}
                 getContext={() => ({
                   code: ydoc.getText("code").toString(),
                   language,

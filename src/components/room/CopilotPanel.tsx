@@ -17,7 +17,7 @@ export interface CopilotContext {
 }
 
 /** Private to the interviewer. Nothing here is written to the shared room, so the candidate never sees it. */
-export function CopilotPanel({ roomId, getContext }: { roomId: string; getContext: () => CopilotContext }) {
+export function CopilotPanel({ roomId, getContext, onSend, sentQ }: { roomId: string; getContext: () => CopilotContext; onSend?: (q: string) => void; sentQ?: string | null }) {
   const { token } = useAuth();
   const [data, setData] = useState<Suggestion | null>(null);
   const [busy, setBusy] = useState(false);
@@ -85,9 +85,16 @@ export function CopilotPanel({ roomId, getContext }: { roomId: string; getContex
                     <p className="text-slate-100">{q.q}</p>
                     <div className="mt-1.5 flex items-center justify-between gap-2">
                       <span className="text-xs text-subtle">{q.why}</span>
-                      <button type="button" onClick={() => copy(i, q.q)} className="shrink-0 text-xs text-brand-soft hover:underline">
-                        {copied === i ? "Copied" : "Copy"}
-                      </button>
+                      <span className="flex shrink-0 items-center gap-3">
+                        <button type="button" onClick={() => copy(i, q.q)} className="text-xs text-muted hover:underline">
+                          {copied === i ? "Copied" : "Copy"}
+                        </button>
+                        {onSend && (
+                          <button type="button" onClick={() => onSend(q.q)} disabled={sentQ === q.q} className="text-xs text-brand-soft hover:underline disabled:cursor-default disabled:text-accent disabled:no-underline">
+                            {sentQ === q.q ? "Sent ✓" : "Send to candidate"}
+                          </button>
+                        )}
+                      </span>
                     </div>
                   </li>
                 ))}

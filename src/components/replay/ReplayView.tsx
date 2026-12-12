@@ -142,6 +142,7 @@ export function ReplayView({ roomId }: { roomId: string }) {
     for (const e of evs) {
       const t = cmap(e.t as number);
       if (e.type === "run") markers.push({ t, label: `Run · exit ${e.exitCode}`, tone: e.exitCode === 0 && !e.timedOut ? "info" : "bad" });
+      else if (e.type === "ask" && typeof e.q === "string") markers.push({ t, label: `Asked · ${e.q.slice(0, 60)}`, tone: "info" });
       else if (e.type === "grade") markers.push({ t, label: `Submit · ${e.verdict} ${e.passed}/${e.total}`, tone: e.verdict === "AC" ? "ok" : "bad" });
     }
     const language = String(doc.getMap("meta").get("language") ?? "javascript");
