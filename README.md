@@ -26,6 +26,7 @@ code live with cursors, run it, and see shared output. No signup is required to 
 | Durable per-room event log (survives restarts), session replay with scrubber | **Live** |
 | AI report (Gemini or Groq) with rule-based fallback; advisory only, no hire / no-hire verdict | **Live** |
 | AI problem generator with sandbox-verified hidden tests, and an interviewer-only AI copilot | **Live** |
+| In-room voice call (WebRTC), live captions with a transcript, and an AI voice interviewer | **Live** |
 | Accounts (email + Google), interviewer dashboard, saved replays and reports, delete-on-demand; owner-only data enforced by Postgres row level security | **Live** |
 
 ## Architecture
@@ -185,6 +186,8 @@ Only interviewers sign in. A room exists only if an interviewer created it from 
 - **Interviewer-only problem choice,** including a **custom problem** (title and statement shared with the candidate; hand-written problems are run-only, grading needs a built-in or AI-generated problem). This is enforced in the interface; the shared document itself is not a security boundary.
 - **AI problem generator:** describe a topic and difficulty. The model writes the problem, a Python reference solution and test *inputs*. The server runs the reference solution in the sandbox: it is rejected if it disagrees with its own examples, and the expected outputs come from that run, not from the model. Tests the reference cannot answer are dropped, and at least 4 must survive. The verified suite is encrypted (AES-256-GCM, bound to the room) before it enters the shared room state, so candidates can submit against it but cannot read it.
 - **AI copilot:** an owner-only tab that reads the candidate's current code and suggests observations and follow-up questions. It is on demand and rate-limited. Each suggested question has a **Send to candidate** button that shows it as a banner on the candidate's screen (and marks it on the replay); everything else stays private. Both AI features are interviewer-only on the server and need `GEMINI_API_KEY` or `GROQ_API_KEY`.
+- **Voice:** a **Voice** button in the room header starts a peer-to-peer WebRTC call (signalling over the Yjs awareness channel, Google STUN only, no TURN, so very strict networks may fail to connect). **Captions** turns your speech into shared captions and a transcript using the browser's built-in speech recognition (Chrome, Edge, Safari). Transcript lines are stored in the session log, show in the replay, and feed the AI report; they are never part of the public report.
+- **AI voice interviewer:** from the AI tab the interviewer picks a focus and 4 to 12 questions and starts it. The candidate's browser speaks each question, listens for the spoken answer (or takes a typed one), and calls `POST /api/ai-interview`, which is rate-limited per IP and per room and only works for a live room. It resumes after a refresh and stops when the interviewer stops it or the question limit is reached.
 - **Live notices** for the interviewer: candidate joined or left, and large pastes.
 - **Share a report:** on the replay page, create a revocable read-only link (`/r/<token>`) with the report and scorecard. Notes and code are never included.
 - **Edit later:** change title, candidate and time limit from the dashboard.

@@ -40,13 +40,15 @@ export interface Facts {
   largeInserts: number;
   finalCode: string;
   finalCodeLines: number;
+  /** Spoken conversation (voice captions or the AI interviewer), oldest first. Never part of the public report. */
+  transcript: { who: string; text: string }[];
 }
 
 export interface Report {
   source: "gemini" | "groq" | "heuristic";
   generatedAt: number;
   note?: string;
-  facts: Omit<Facts, "finalCode" | "roomId" | "startedAt">;
+  facts: Omit<Facts, "finalCode" | "roomId" | "startedAt" | "transcript">;
   summary: string;
   approach: string;
   complexity: string;
@@ -111,6 +113,7 @@ export function analyze(roomId: string, updates: RawUpdate[], truncated: boolean
   let sawSubmit = false;
   let unverified = 0;
   const attempts: (Attempt & { codeHash: string })[] = [];
+  const transcript: { who: string; text: string }[] = [];
   const seen = new Set<string>();
 
   for (const e of rawEvents) {
@@ -119,6 +122,9 @@ export function analyze(roomId: string, updates: RawUpdate[], truncated: boolean
       runs++;
       if (!sawSubmit) runsBeforeFirstSubmit++;
       if (e.compileError === true || num(e.exitCode, 0) !== 0 || e.timedOut === true) runErrors++;
+    } else if (e.type === "say") {
+      const text = str(e.text, 300).trim();
+      if (text && transcript.length < 60) transcript.push({ who: e.role === "ai" ? "AI interviewer" : e.role === "interviewer" ? "Interviewer" : "Candidate", text });
     } else if (e.type === "grade") {
       const fields = {
         roomId,
@@ -175,6 +181,7 @@ export function analyze(roomId: string, updates: RawUpdate[], truncated: boolean
     largeInserts,
     finalCode: finalCode.slice(0, 8000),
     finalCodeLines: finalCode.split("\n").length,
+    transcript,
   };
 }
 
@@ -237,7 +244,7 @@ export function heuristicReport(f: Facts, note?: string): Report {
 }
 
 function publicFacts(f: Facts): Report["facts"] {
-  const { finalCode: _c, roomId: _r, startedAt: _s, ...rest } = f;
+  const { finalCode: _c, roomId: _r, startedAt: _s, transcript: _t, ...rest } = f;
   return rest;
 }
 
@@ -252,6 +259,7 @@ const SYSTEM_PROMPT = [
   "Reply with ONE JSON object and nothing else, with these keys:",
   '"summary" (string, at most 500 characters), "approach" (string), "complexity" (string: your own time and space complexity analysis of finalCode, labeled as an estimate),',
   '"codeQuality" (string), "strengths" (array of at most 4 short strings), "areasToProbe" (array of at most 4 follow-up questions for the interviewer).',
+  "`transcript` (when present) is what was said aloud during the session; use it to judge how clearly the candidate explained their approach and trade-offs, and quote nothing sensitive.",
   "Plain text only, no markdown.",
 ].join(" ");
 

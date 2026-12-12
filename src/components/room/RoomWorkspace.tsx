@@ -21,6 +21,8 @@ import type { Grade } from "@/server/judge";
 import { ProblemPanel, type CustomProblem } from "./ProblemPanel";
 import { NotesPanel } from "./NotesPanel";
 import { CopilotPanel } from "./CopilotPanel";
+import { CaptionBar, VoiceControls, type SayLine } from "./VoiceControls";
+import { AiCandidateDock, AiOwnerPanel, parseAi, type AiState } from "./AiInterviewer";
 import { formatClock } from "@/lib/scorecard";
 import { ConsolePanel, TestsPanel } from "./ResultPanels";
 
@@ -91,6 +93,9 @@ export function RoomWorkspace({ roomId, identity: idProp, isOwner, canControl, d
   const [copied, setCopied] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const [ask, setAsk] = useState<{ q: string; at: number } | null>(null);
+  const [ai, setAi] = useState<AiState | null>(null);
+  const [says, setSays] = useState<SayLine[]>([]);
+  const [captionsOn, setCaptionsOn] = useState(false);
   const [dismissedAsk, setDismissedAsk] = useState<number>(0);
   const [custom, setCustom] = useState<CustomProblem | null>(null);
   const [customOpen, setCustomOpen] = useState(false);
@@ -249,6 +254,7 @@ export function RoomWorkspace({ roomId, identity: idProp, isOwner, canControl, d
       setCustom(parseCustom(meta.get("customProblem")));
       const a = meta.get("ask") as { q?: unknown; at?: unknown } | undefined;
       setAsk(a && typeof a.q === "string" && typeof a.at === "number" ? { q: a.q.slice(0, 300), at: a.at } : null);
+      setAi(parseAi(meta.get("aiInterview")));
       const st = meta.get("startedAt");
       setStartedAt(typeof st === "number" ? st : null);
       const lm = meta.get("limitMin");
@@ -258,6 +264,47 @@ export function RoomWorkspace({ roomId, identity: idProp, isOwner, canControl, d
     read();
     return () => meta.unobserve(read);
   }, [meta]);
+
+  // Spoken lines (voice captions and the AI interview) live in the shared event log.
+  useEffect(() => {
+    const read = () => {
+      const out: SayLine[] = [];
+      for (const e of events.toArray()) {
+        if (e.type !== "say" || typeof e.text !== "string") continue;
+        const role = e.role === "ai" || e.role === "interviewer" ? e.role : "candidate";
+        out.push({ t: Number(e.t) || 0, role, by: String(e.by ?? ""), text: e.text.slice(0, 600) });
+      }
+      setSays(out.slice(-40));
+    };
+    events.observe(read);
+    read();
+    return () => events.unobserve(read);
+  }, [events]);
+
+  const onSay = useCallback(
+    (l: SayLine) => {
+      events.push([{ t: l.t, type: "say", by: l.by, role: l.role, text: l.text }]);
+    },
+    [events]
+  );
+  // The browser has one speech recogniser; while the AI interviewer is talking with the candidate it owns it.
+  const aiTalking = !!ai?.on && !isOwner;
+  const [dockKept, setDockKept] = useState(false);
+  useEffect(() => {
+    if (aiTalking) setDockKept(true);
+  }, [aiTalking]);
+  const startAi = (maxTurns: number, focus: string) => meta.set("aiInterview", { on: true, maxTurns, focus, at: Date.now() });
+  const stopAi = () => meta.set("aiInterview", { on: false, maxTurns: ai?.maxTurns ?? 8, focus: ai?.focus ?? "", at: Date.now(), done: true });
+  const finishAi = useCallback(() => meta.set("aiInterview", { on: false, maxTurns: 8, focus: "", at: Date.now(), done: true }), [meta]);
+  const aiContext = useCallback(
+    () => ({
+      code: ydoc.getText("code").toString(),
+      language,
+      problemTitle: problem?.title ?? custom?.title,
+      problemStatement: problem?.statement ?? custom?.statement,
+    }),
+    [ydoc, language, problem, custom]
+  );
 
   // Re-evaluate the busy expiry even if nobody clears the flag (a client that crashed mid-run).
   useEffect(() => {
@@ -556,12 +603,17 @@ export function RoomWorkspace({ roomId, identity: idProp, isOwner, canControl, d
               </button>
             </>
           )}
+          {!ended && (
+            <VoiceControls awareness={provider?.awareness ?? null} myId={ydoc.clientID} role={isOwner ? "interviewer" : "candidate"} name={identity.name} captionsOn={captionsOn && !aiTalking} onCaptions={(on) => setCaptionsOn(on && !aiTalking)} onSay={onSay} />
+          )}
           <button onClick={copyLink} className="btn-ghost !py-1.5 text-xs" aria-label="Copy invite link">
             {copied ? <Check size={14} className="text-accent" /> : <Copy size={14} />}
             <span className="hidden sm:inline">{copied ? "Copied" : "Invite"}</span>
           </button>
         </div>
       </header>
+
+      {(captionsOn || ai?.on) && !ended && <CaptionBar lines={says.slice(-2)} />}
 
       {ask && !ended && (isOwner || ask.at !== dismissedAsk) && (
         <div role="status" className="flex flex-wrap items-center justify-center gap-x-3 gap-y-1 border-b border-brand/30 bg-brand/10 px-4 py-2 text-center text-sm text-slate-100">
@@ -690,7 +742,9 @@ export function RoomWorkspace({ roomId, identity: idProp, isOwner, canControl, d
             {tab === "console" && <ConsolePanel run={lastRun} stdin={stdin} onStdin={setStdin} running={busyNow && busy?.kind === "run"} />}
             {tab === "notes" && isOwner && <NotesPanel roomId={roomId} initial={details} />}
             {tab === "copilot" && isOwner && (
-              <CopilotPanel
+              <div className="h-full space-y-3 overflow-auto p-3">
+                <AiOwnerPanel ai={ai} says={says} onStart={startAi} onStop={stopAi} disabled={ended} />
+                <CopilotPanel
                 roomId={roomId}
                 onSend={sendAsk}
                 sentQ={ask?.q ?? null}
@@ -700,12 +754,14 @@ export function RoomWorkspace({ roomId, identity: idProp, isOwner, canControl, d
                   problemTitle: problem?.title ?? custom?.title,
                   problemStatement: problem?.statement ?? custom?.statement,
                 })}
-              />
+                />
+              </div>
             )}
             {tab === "tests" && <TestsPanel result={lastGrade} grading={busyNow && busy?.kind === "grade"} />}
           </div>
         </aside>
       </div>
+      {ai && (aiTalking || dockKept) && !isOwner && !ended && <AiCandidateDock ai={ai} says={says} roomId={roomId} name={identity.name} getContext={aiContext} onSay={onSay} onDone={finishAi} onClose={() => setDockKept(false)} />}
       {customOpen && canControl && <CustomProblemDialog roomId={roomId} minutes={limitMin} initial={custom} onCancel={() => setCustomOpen(false)} onSave={saveCustom} />}
     </div>
   );
