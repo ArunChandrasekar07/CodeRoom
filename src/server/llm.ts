@@ -30,11 +30,39 @@ async function failure(provider: string, res: Response): Promise<LlmError> {
   return new LlmError(`${provider} http ${res.status}${detail}`, res.status);
 }
 
-async function gemini(system: string, user: string, env: Env, doFetch: FetchLike, o: AskOptions): Promise<string> {
+const EXCLUDE = /lite|image|tts|live|audio|vision|embed|robotics|computer|exp|thinking|learnlm|gemma/i;
+const discovered = new Map<string, { at: number; models: string[] }>();
+
+/** Asks the API which text models this key can use right now (names change and old ones are retired). */
+async function discoverGeminiModels(env: Env, doFetch: FetchLike): Promise<string[]> {
   const base = env.GEMINI_BASE_URL || "https://generativelanguage.googleapis.com";
-  const models = [...new Set([env.GEMINI_MODEL, "gemini-flash-latest", "gemini-2.5-flash", "gemini-2.0-flash"].filter(Boolean) as string[])];
-  let last: Error = new LlmError("gemini: no model tried");
-  for (const model of models) {
+  const hit = discovered.get(base);
+  if (hit && Date.now() - hit.at < 10 * 60_000) return hit.models;
+  const res = await doFetch(`${base}/v1beta/models?pageSize=200`, { headers: { "x-goog-api-key": env.GEMINI_API_KEY! }, signal: AbortSignal.timeout(10_000) });
+  if (!res.ok) return [];
+  const body = (await res.json()) as { models?: { name?: string; supportedGenerationMethods?: string[] }[] };
+  const version = (n: string) => (n.includes("latest") ? 1000 : Number(/gemini-(\d+(?:\.\d+)?)/.exec(n)?.[1] ?? 0));
+  const models = (body.models ?? [])
+    .filter((m) => m.name && m.supportedGenerationMethods?.includes("generateContent"))
+    .map((m) => m.name!.replace(/^models\//, ""))
+    .filter((n) => /flash/i.test(n) && !EXCLUDE.test(n))
+    .sort((x, y) => version(y) - version(x))
+    .slice(0, 4);
+  discovered.set(base, { at: Date.now(), models });
+  return models;
+}
+
+/** One Gemini call with fallbacks: configured model, known aliases, then whatever the key can actually use. */
+export async function geminiGenerate(system: string, user: string, env: Env, doFetch: FetchLike, o: AskOptions = {}): Promise<string> {
+  const base = env.GEMINI_BASE_URL || "https://generativelanguage.googleapis.com";
+  const tried = new Set<string>();
+  const errors: string[] = [];
+  let lastStatus: number | undefined;
+  let saw404 = false;
+  let stop = false;
+
+  const attempt = async (model: string): Promise<string | null> => {
+    tried.add(model);
     try {
       const res = await doFetch(`${base}/v1beta/models/${model}:generateContent`, {
         method: "POST",
@@ -42,6 +70,7 @@ async function gemini(system: string, user: string, env: Env, doFetch: FetchLike
         body: JSON.stringify({
           systemInstruction: { parts: [{ text: system }] },
           contents: [{ role: "user", parts: [{ text: user }] }],
+          // Generous limit: "thinking" models spend part of it before writing the JSON.
           generationConfig: { responseMimeType: "application/json", temperature: o.temperature ?? 0.4, maxOutputTokens: o.maxTokens ?? 8192 },
         }),
         signal: AbortSignal.timeout(o.timeoutMs ?? 45_000),
@@ -52,12 +81,33 @@ async function gemini(system: string, user: string, env: Env, doFetch: FetchLike
       if (!text) throw new LlmError(`gemini(${model}) returned no text`);
       return text;
     } catch (err) {
-      last = err as Error;
       const st = (err as LlmError).status;
-      if (st === 401 || st === 403 || st === 429) break;
+      lastStatus = st;
+      if (st === 404) saw404 = true;
+      errors.push((err as Error).message);
+      // A bad key or an exhausted quota will not be fixed by another model.
+      if (st === 401 || st === 403 || st === 429) stop = true;
+      return null;
+    }
+  };
+
+  for (const m of [...new Set([env.GEMINI_MODEL, "gemini-flash-latest", "gemini-2.5-flash"].filter(Boolean) as string[])]) {
+    const t = await attempt(m);
+    if (t) return t;
+    if (stop) break;
+  }
+  if (!stop && saw404) {
+    let more: string[] = [];
+    try {
+      more = (await discoverGeminiModels(env, doFetch)).filter((m) => !tried.has(m));
+    } catch {}
+    for (const m of more) {
+      const t = await attempt(m);
+      if (t) return t;
+      if (stop) break;
     }
   }
-  throw last;
+  throw new LlmError(errors.join(" | ").slice(0, 360) || "gemini: no model tried", lastStatus);
 }
 
 async function groq(system: string, user: string, env: Env, doFetch: FetchLike, o: AskOptions): Promise<string> {
@@ -93,7 +143,7 @@ export async function askJson(system: string, user: string, env: Env = process.e
   const errors: string[] = [];
   for (const p of order) {
     try {
-      return p === "gemini" ? await gemini(system, user, env, doFetch, o) : await groq(system, user, env, doFetch, o);
+      return p === "gemini" ? await geminiGenerate(system, user, env, doFetch, o) : await groq(system, user, env, doFetch, o);
     } catch (err) {
       errors.push(`${p}: ${(err as Error).message}`);
     }

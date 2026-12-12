@@ -1,3 +1,4 @@
+import { geminiGenerate } from "./llm.ts";
 import * as Y from "yjs";
 import { isUntouchedStarter } from "../lib/starters.ts";
 import { getProblem } from "../lib/problems.ts";
@@ -304,36 +305,7 @@ async function failure(provider: string, res: Response): Promise<ProviderError> 
 }
 
 async function callGemini(f: Facts, env: Env, doFetch: FetchLike): Promise<string> {
-  const base = env.GEMINI_BASE_URL || "https://generativelanguage.googleapis.com";
-  // Model names change over time, so fall back through a few known-good ones if the first is unknown to this key.
-  const models = [...new Set([env.GEMINI_MODEL, "gemini-flash-latest", "gemini-2.5-flash", "gemini-2.0-flash"].filter(Boolean) as string[])];
-  let last: Error = new Error("gemini: no model tried");
-  for (const model of models) {
-    try {
-      const res = await doFetch(`${base}/v1beta/models/${model}:generateContent`, {
-        method: "POST",
-        headers: { "content-type": "application/json", "x-goog-api-key": env.GEMINI_API_KEY! },
-        body: JSON.stringify({
-          systemInstruction: { parts: [{ text: SYSTEM_PROMPT }] },
-          contents: [{ role: "user", parts: [{ text: buildUserMessage(f) }] }],
-          // Generous limit: "thinking" models spend part of it before writing the JSON.
-          generationConfig: { responseMimeType: "application/json", temperature: 0.2, maxOutputTokens: 8192 },
-        }),
-        signal: AbortSignal.timeout(45_000),
-      });
-      if (!res.ok) throw await failure(`gemini(${model})`, res);
-      const body = (await res.json()) as { candidates?: { content?: { parts?: { text?: string }[] } }[] };
-      const text = body.candidates?.[0]?.content?.parts?.map((p) => p.text ?? "").join("");
-      if (!text) throw new ProviderError(`gemini(${model}) returned no text`);
-      return text;
-    } catch (err) {
-      last = err as Error;
-      const st = (err as ProviderError).status;
-      // A bad key or an exhausted quota will not be fixed by another model.
-      if (st === 401 || st === 403 || st === 429) break;
-    }
-  }
-  throw last;
+  return geminiGenerate(SYSTEM_PROMPT, buildUserMessage(f), env, doFetch, { temperature: 0.2 });
 }
 
 async function callGroq(f: Facts, env: Env, doFetch: FetchLike): Promise<string> {

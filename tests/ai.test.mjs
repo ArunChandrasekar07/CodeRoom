@@ -130,3 +130,37 @@ test("copilot: parse, limits and message building", () => {
   assert.ok(msg.length < 7000);
   assert.match(msg, /Problem: T/);
 });
+
+test("gemini: when known models are retired (404) it discovers a model the key can use", async () => {
+  const { geminiGenerate } = await import("../src/server/llm.ts");
+  const calls = [];
+  const doFetch = async (url, init) => {
+    const u = new URL(String(url));
+    calls.push(u.pathname + (init?.method === "POST" ? " POST" : " GET"));
+    if (u.pathname === "/v1beta/models") {
+      const m = (name, methods = ["generateContent"]) => ({ name: `models/${name}`, supportedGenerationMethods: methods });
+      return new Response(JSON.stringify({ models: [m("gemini-3.1-flash-lite"), m("gemini-2.5-flash"), m("gemini-3.1-flash"), m("gemini-3.1-flash-image"), m("text-embedding-9", ["embedContent"]), m("gemini-3.1-pro")] }), { status: 200 });
+    }
+    if (u.pathname.includes("gemini-3.1-flash:")) return new Response(JSON.stringify({ candidates: [{ content: { parts: [{ text: '{"ok":true}' }] } }] }), { status: 200 });
+    return new Response(JSON.stringify({ error: { message: "This model is no longer available." } }), { status: 404 });
+  };
+  const out = await geminiGenerate("s", "u", { GEMINI_API_KEY: "k", GEMINI_BASE_URL: "http://disc.test" }, doFetch);
+  assert.equal(out, '{"ok":true}');
+  assert.deepEqual(calls, [
+    "/v1beta/models/gemini-flash-latest:generateContent POST",
+    "/v1beta/models/gemini-2.5-flash:generateContent POST",
+    "/v1beta/models GET",
+    "/v1beta/models/gemini-3.1-flash:generateContent POST",
+  ]);
+});
+
+test("gemini: reports every model's failure, and stops on a bad key", async () => {
+  const { geminiGenerate } = await import("../src/server/llm.ts");
+  let n = 0;
+  const gone = async () => (n++, new Response(JSON.stringify({ error: { message: "gone" } }), { status: 404 }));
+  await assert.rejects(geminiGenerate("s", "u", { GEMINI_API_KEY: "k", GEMINI_BASE_URL: "http://none.test", GEMINI_MODEL: "old-x" }, gone), (e) => /gemini\(old-x\).*gemini\(gemini-flash-latest\)/.test(e.message));
+  let m = 0;
+  const forbidden = async () => (m++, new Response(JSON.stringify({ error: { message: "key" } }), { status: 403 }));
+  await assert.rejects(geminiGenerate("s", "u", { GEMINI_API_KEY: "k", GEMINI_BASE_URL: "http://none2.test" }, forbidden));
+  assert.equal(m, 1);
+});
