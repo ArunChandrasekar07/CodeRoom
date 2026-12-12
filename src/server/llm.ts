@@ -1,5 +1,5 @@
 // Minimal JSON-mode LLM caller shared by the AI features (problem generator, interviewer copilot).
-// Tries Gemini (with model fallbacks) and then Groq. Keys stay on the server.
+// Tries Gemini (with model fallbacks), then Groq, then OpenRouter. Keys stay on the server.
 
 type Env = Record<string, string | undefined>;
 type FetchLike = typeof fetch;
@@ -18,7 +18,7 @@ export interface AskOptions {
   timeoutMs?: number;
 }
 
-export const hasProvider = (env: Env = process.env) => !!(env.GEMINI_API_KEY || env.GROQ_API_KEY);
+export const hasProvider = (env: Env = process.env) => !!(env.GEMINI_API_KEY || env.GROQ_API_KEY || env.OPENROUTER_API_KEY);
 
 async function failure(provider: string, res: Response): Promise<LlmError> {
   let detail = "";
@@ -110,40 +110,53 @@ export async function geminiGenerate(system: string, user: string, env: Env, doF
   throw new LlmError(errors.join(" | ").slice(0, 360) || "gemini: no model tried", lastStatus);
 }
 
-async function groq(system: string, user: string, env: Env, doFetch: FetchLike, o: AskOptions): Promise<string> {
-  const base = env.GROQ_BASE_URL || "https://api.groq.com/openai/v1";
-  const res = await doFetch(`${base}/chat/completions`, {
+/** Any OpenAI-compatible chat endpoint (Groq, OpenRouter). Returns the reply text. */
+export async function chatCompat(
+  provider: "groq" | "openrouter",
+  system: string,
+  user: string,
+  env: Env,
+  doFetch: FetchLike,
+  o: AskOptions
+): Promise<string> {
+  const cfg =
+    provider === "groq"
+      ? { base: env.GROQ_BASE_URL || "https://api.groq.com/openai/v1", key: env.GROQ_API_KEY, model: env.GROQ_MODEL || "openai/gpt-oss-120b", json: true }
+      : { base: env.OPENROUTER_BASE_URL || "https://openrouter.ai/api/v1", key: env.OPENROUTER_API_KEY, model: env.OPENROUTER_MODEL || "openai/gpt-oss-120b:free", json: false };
+  const res = await doFetch(`${cfg.base}/chat/completions`, {
     method: "POST",
-    headers: { "content-type": "application/json", authorization: `Bearer ${env.GROQ_API_KEY}` },
+    headers: { "content-type": "application/json", authorization: `Bearer ${cfg.key}`, ...(provider === "openrouter" ? { "x-title": "CodeRoom" } : {}) },
     body: JSON.stringify({
-      model: env.GROQ_MODEL || "openai/gpt-oss-120b",
+      model: cfg.model,
       messages: [
         { role: "system", content: system },
         { role: "user", content: user },
       ],
       temperature: o.temperature ?? 0.4,
-      max_completion_tokens: Math.min(o.maxTokens ?? 4000, 6000),
-      response_format: { type: "json_object" },
+      max_tokens: Math.min(o.maxTokens ?? 4000, 6000),
+      // Not every free OpenRouter model supports JSON mode; extractJson copes with fenced or chatty replies.
+      ...(cfg.json ? { response_format: { type: "json_object" } } : {}),
     }),
     signal: AbortSignal.timeout(o.timeoutMs ?? 45_000),
   });
-  if (!res.ok) throw await failure("groq", res);
+  if (!res.ok) throw await failure(provider, res);
   const body = (await res.json()) as { choices?: { message?: { content?: string } }[] };
   const text = body.choices?.[0]?.message?.content;
-  if (!text) throw new LlmError("groq returned no text");
+  if (!text) throw new LlmError(`${provider} returned no text`);
   return text;
 }
 
 /** Returns the raw JSON text from the first provider that answers. Throws LlmError listing why each failed. */
 export async function askJson(system: string, user: string, env: Env = process.env, doFetch: FetchLike = fetch, o: AskOptions = {}): Promise<string> {
-  const order: ("gemini" | "groq")[] = [];
+  const order: ("gemini" | "groq" | "openrouter")[] = [];
   if (env.GEMINI_API_KEY) order.push("gemini");
   if (env.GROQ_API_KEY) order.push("groq");
-  if (order.length === 0) throw new LlmError("No AI provider is configured (set GEMINI_API_KEY or GROQ_API_KEY).");
+  if (env.OPENROUTER_API_KEY) order.push("openrouter");
+  if (order.length === 0) throw new LlmError("No AI provider is configured (set GEMINI_API_KEY, GROQ_API_KEY or OPENROUTER_API_KEY).");
   const errors: string[] = [];
   for (const p of order) {
     try {
-      return p === "gemini" ? await geminiGenerate(system, user, env, doFetch, o) : await groq(system, user, env, doFetch, o);
+      return p === "gemini" ? await geminiGenerate(system, user, env, doFetch, o) : await chatCompat(p, system, user, env, doFetch, o);
     } catch (err) {
       errors.push(`${p}: ${(err as Error).message}`);
     }

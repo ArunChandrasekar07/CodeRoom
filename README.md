@@ -73,7 +73,7 @@ npm run dev        # creates .env.local with random secrets, then starts web :30
 ```
 
 Open http://localhost:3000, start a room, open the same URL in a second window, pick a problem and submit.
-Add `GEMINI_API_KEY` or `GROQ_API_KEY` to `.env.local` for AI-written reports.
+Add `GEMINI_API_KEY`, `GROQ_API_KEY` or `OPENROUTER_API_KEY` to `.env.local` for AI-written reports.
 
 If `npm run dev` stops with "user/network namespaces are unavailable", your OS blocks `unshare`. Run the runner through
 Docker, or for local experiments only set `RUNNER_ALLOW_WEAK_ISOLATION=1` (code then runs **with** network access).
@@ -90,8 +90,8 @@ Copy `.env.example` for the full list. The ones you must set in production:
 | `SYNC_HTTP_URL` | web (server) | HTTP base of the sync server for reports |
 | `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_ANON_KEY` | web | Project URL + publishable key, enables sign-in |
 | `SUPABASE_URL`, `SUPABASE_SERVICE_KEY` | web (server) | Lets delete also remove the recording (service key is secret) |
-| `GEMINI_API_KEY` / `GROQ_API_KEY` | web (server) | Optional: AI reports, problem generator, copilot, AI interviewer |
-| `GEMINI_MODEL`, `GROQ_MODEL` | web (server) | Optional model overrides (Gemini models are auto-discovered if the default is retired) |
+| `GEMINI_API_KEY` / `GROQ_API_KEY` / `OPENROUTER_API_KEY` | web (server) | Optional, tried in that order (so a quota error on one falls through to the next): AI reports, problem generator, copilot, AI interviewer |
+| `GEMINI_MODEL`, `GROQ_MODEL`, `OPENROUTER_MODEL` | web (server) | Optional model overrides (Gemini models are auto-discovered if the default is retired) |
 | `SUPABASE_URL`, `SUPABASE_SERVICE_KEY` | sync | Where recordings are stored (or use `DATA_DIR` on a persistent disk) |
 | `ALLOWED_ORIGINS`, `REPLAY_ALLOW_ORIGIN` | sync | Optional: restrict to your web origin |
 
@@ -198,7 +198,7 @@ Only interviewers sign in. A room exists only if an interviewer created it from 
 - **Timer:** set a time limit (30/45/60/90 min) when creating or editing an interview, then press Start timer in the room. Everyone sees the clock; it turns amber and then red.
 - **Interviewer-only problem choice,** including a **custom problem** (title and statement shared with the candidate; hand-written problems are run-only, grading needs a built-in or AI-generated problem). This is enforced in the interface; the shared document itself is not a security boundary.
 - **AI problem generator:** describe a topic and difficulty. The model writes the problem, a Python reference solution and test *inputs*. The server runs the reference solution in the sandbox: it is rejected if it disagrees with its own examples, and the expected outputs come from that run, not from the model. Tests the reference cannot answer are dropped, and at least 4 must survive. The verified suite is encrypted (AES-256-GCM, bound to the room) before it enters the shared room state, so candidates can submit against it but cannot read it.
-- **AI copilot:** an owner-only tab that reads the candidate's current code and suggests observations and follow-up questions. It is on demand and rate-limited. Each suggested question has a **Send to candidate** button that shows it as a banner on the candidate's screen (and marks it on the replay); everything else stays private. Both AI features are interviewer-only on the server and need `GEMINI_API_KEY` or `GROQ_API_KEY`.
+- **AI copilot:** an owner-only tab that reads the candidate's current code and suggests observations and follow-up questions. It is on demand and rate-limited. Each suggested question has a **Send to candidate** button that shows it as a banner on the candidate's screen (and marks it on the replay); everything else stays private. Both AI features are interviewer-only on the server and need at least one of `GEMINI_API_KEY`, `GROQ_API_KEY`, `OPENROUTER_API_KEY`.
 - **Voice:** a **Voice** button in the room header starts a peer-to-peer WebRTC call (signalling over the Yjs awareness channel, Google STUN only, no TURN, so very strict networks may fail to connect). **Captions** turns your speech into shared captions and a transcript using the browser's built-in speech recognition (Chrome, Edge, Safari). Transcript lines are stored in the session log, show in the replay, and feed the AI report; they are never part of the public report.
 - **AI voice interviewer:** from the AI tab the interviewer picks a focus and 4 to 12 questions and starts it. The candidate's browser speaks each question, listens for the spoken answer (or takes a typed one), and calls `POST /api/ai-interview`, which is rate-limited per IP and per room and only works for a live room. It resumes after a refresh and stops when the interviewer stops it or the question limit is reached.
 - **Live notices** for the interviewer: candidate joined or left, and large pastes.

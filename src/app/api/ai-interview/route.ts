@@ -30,7 +30,7 @@ export async function POST(req: Request) {
     .slice(-14)
     .filter((t: unknown): t is Turn => !!t && typeof (t as Turn).text === "string" && ((t as Turn).role === "ai" || (t as Turn).role === "candidate"))
     .map((t: Turn) => ({ role: t.role, text: t.text.slice(0, 400) }));
-  if (!hasProvider()) return fail(503, "AI is not configured on this deployment (no GEMINI_API_KEY or GROQ_API_KEY).");
+  if (!hasProvider()) return fail(503, "AI is not configured on this deployment (no GEMINI_API_KEY, GROQ_API_KEY or OPENROUTER_API_KEY).");
 
   try {
     if (gateEnabled()) {

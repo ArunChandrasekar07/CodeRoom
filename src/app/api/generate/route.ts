@@ -21,7 +21,7 @@ export async function POST(req: Request) {
   const minutes = typeof body?.minutes === "number" && body.minutes > 0 && body.minutes <= 240 ? Math.round(body.minutes) : null;
   if (typeof roomId !== "string" || !isValidRoomId(roomId)) return fail(400, "Invalid room.");
   if (topic.length < 3) return fail(400, "Describe the problem you want, for example: sliding window, medium.");
-  if (!hasProvider()) return fail(503, "AI is not configured on this deployment (no GEMINI_API_KEY or GROQ_API_KEY).");
+  if (!hasProvider()) return fail(503, "AI is not configured on this deployment (no GEMINI_API_KEY, GROQ_API_KEY or OPENROUTER_API_KEY).");
 
   try {
     if (gateEnabled()) {

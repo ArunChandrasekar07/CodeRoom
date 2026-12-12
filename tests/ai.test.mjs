@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { extractJson } from "../src/server/llm.ts";
+import { extractJson, askJson, hasProvider } from "../src/server/llm.ts";
 import { parseDraft, verifyDraft, generateProblem, sealSuite, openSuite, suiteId, GenError } from "../src/server/generate.ts";
 import { parseCopilot, buildCopilotMessage } from "../src/server/copilot.ts";
 
@@ -201,4 +201,31 @@ test("transcript reaches the AI prompt but never the public report", async () =>
   assert.match(prompts[0], /I would use a hash map/);
   assert.equal("transcript" in r.facts, false);
   assert.equal(JSON.stringify(r).includes("hash map"), false);
+});
+
+test("llm: falls through gemini 429 -> groq 429 -> openrouter, which gets no JSON mode", async () => {
+  const seen = [];
+  const fake = async (url, init) => {
+    seen.push({ url: String(url), body: init?.body ? JSON.parse(init.body) : null, auth: init?.headers?.authorization });
+    if (String(url).includes("generativelanguage") || String(url).includes("groq.test"))
+      return new Response(JSON.stringify({ error: { message: "quota exceeded" } }), { status: 429 });
+    return new Response(JSON.stringify({ choices: [{ message: { content: '{"ok":true}' } }] }), { status: 200 });
+  };
+  const env = { GEMINI_API_KEY: "g", GROQ_API_KEY: "q", GROQ_BASE_URL: "https://groq.test/v1", OPENROUTER_API_KEY: "or-1", OPENROUTER_BASE_URL: "https://or.test/api/v1", OPENROUTER_MODEL: "x/y:free" };
+  assert.ok(hasProvider({ OPENROUTER_API_KEY: "k" }));
+  const out = await askJson("sys", "usr", env, fake);
+  assert.equal(out, '{"ok":true}');
+  const last = seen[seen.length - 1];
+  assert.equal(last.url, "https://or.test/api/v1/chat/completions");
+  assert.equal(last.auth, "Bearer or-1");
+  assert.equal(last.body.model, "x/y:free");
+  assert.equal(last.body.response_format, undefined);
+});
+
+test("llm: when every provider fails, the error names each one", async () => {
+  const fake = async () => new Response(JSON.stringify({ error: { message: "nope" } }), { status: 500 });
+  await assert.rejects(
+    () => askJson("s", "u", { GROQ_API_KEY: "q", OPENROUTER_API_KEY: "k" }, fake),
+    (e) => /groq http 500/.test(e.message) && /openrouter http 500/.test(e.message)
+  );
 });

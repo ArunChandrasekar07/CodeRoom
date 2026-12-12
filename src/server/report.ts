@@ -1,4 +1,4 @@
-import { geminiGenerate } from "./llm.ts";
+import { chatCompat, geminiGenerate } from "./llm.ts";
 import * as Y from "yjs";
 import { isUntouchedStarter } from "../lib/starters.ts";
 import { getProblem } from "../lib/problems.ts";
@@ -45,7 +45,7 @@ export interface Facts {
 }
 
 export interface Report {
-  source: "gemini" | "groq" | "heuristic";
+  source: "gemini" | "groq" | "openrouter" | "heuristic";
   generatedAt: number;
   note?: string;
   facts: Omit<Facts, "finalCode" | "roomId" | "startedAt" | "transcript">;
@@ -235,7 +235,7 @@ export function heuristicReport(f: Facts, note?: string): Report {
         : n > 0
           ? "Submitted without running the code first."
           : "No submission to assess.",
-    complexity: "Not analyzed automatically. Set GEMINI_API_KEY or GROQ_API_KEY on the server for a complexity assessment.",
+    complexity: "Not analyzed automatically. Set GEMINI_API_KEY, GROQ_API_KEY or OPENROUTER_API_KEY on the server for a complexity assessment.",
     codeQuality: `Final code is ${f.finalCodeLines} lines. A written code review needs an AI provider; use the replay to read how it developed.`,
     strengths: strengths.slice(0, 4),
     areasToProbe: probe.slice(0, 5),
@@ -293,70 +293,30 @@ export function parseModelJson(raw: string): Pick<Report, "summary" | "approach"
 type Env = Record<string, string | undefined>;
 type FetchLike = typeof fetch;
 
-class ProviderError extends Error {
-  status?: number;
-  constructor(msg: string, status?: number) {
-    super(msg);
-    this.status = status;
-  }
-}
-
-/** Short, key-free reason from a failed provider response, e.g. "http 403: API key not valid". */
-async function failure(provider: string, res: Response): Promise<ProviderError> {
-  let detail = "";
-  try {
-    const j = (await res.json()) as { error?: { message?: string } | string };
-    const m = typeof j.error === "string" ? j.error : j.error?.message;
-    if (m) detail = ": " + m.replace(/\s+/g, " ").slice(0, 140);
-  } catch {}
-  return new ProviderError(`${provider} http ${res.status}${detail}`, res.status);
-}
-
 async function callGemini(f: Facts, env: Env, doFetch: FetchLike): Promise<string> {
   return geminiGenerate(SYSTEM_PROMPT, buildUserMessage(f), env, doFetch, { temperature: 0.2 });
 }
 
-async function callGroq(f: Facts, env: Env, doFetch: FetchLike): Promise<string> {
-  const base = env.GROQ_BASE_URL || "https://api.groq.com/openai/v1";
-  const model = env.GROQ_MODEL || "openai/gpt-oss-120b";
-  const res = await doFetch(`${base}/chat/completions`, {
-    method: "POST",
-    headers: { "content-type": "application/json", authorization: `Bearer ${env.GROQ_API_KEY}` },
-    body: JSON.stringify({
-      model,
-      messages: [
-        { role: "system", content: SYSTEM_PROMPT },
-        { role: "user", content: buildUserMessage(f) },
-      ],
-      temperature: 0.2,
-      max_completion_tokens: 2500,
-      response_format: { type: "json_object" },
-    }),
-    signal: AbortSignal.timeout(45_000),
-  });
-  if (!res.ok) throw await failure("groq", res);
-  const body = (await res.json()) as { choices?: { message?: { content?: string } }[] };
-  const text = body.choices?.[0]?.message?.content;
-  if (!text) throw new Error("groq returned no text");
-  return text;
+async function callCompat(provider: "groq" | "openrouter", f: Facts, env: Env, doFetch: FetchLike): Promise<string> {
+  return chatCompat(provider, SYSTEM_PROMPT, buildUserMessage(f), env, doFetch, { temperature: 0.2, maxTokens: 2500 });
 }
 
 export async function generateReport(f: Facts, env: Env = process.env, doFetch: FetchLike = fetch): Promise<Report> {
   const wanted = (env.REPORT_PROVIDER || "").toLowerCase();
-  const order: ("gemini" | "groq")[] = [];
-  const add = (p: "gemini" | "groq") => {
-    const hasKey = p === "gemini" ? !!env.GEMINI_API_KEY : !!env.GROQ_API_KEY;
+  const order: ("gemini" | "groq" | "openrouter")[] = [];
+  const add = (p: "gemini" | "groq" | "openrouter") => {
+    const hasKey = p === "gemini" ? !!env.GEMINI_API_KEY : p === "groq" ? !!env.GROQ_API_KEY : !!env.OPENROUTER_API_KEY;
     if (hasKey && !order.includes(p)) order.push(p);
   };
-  if (wanted === "gemini" || wanted === "groq") add(wanted);
-  if (wanted !== "none") (["gemini", "groq"] as const).forEach(add);
+  if (wanted === "gemini" || wanted === "groq" || wanted === "openrouter") add(wanted);
+  if (wanted !== "none") (["gemini", "groq", "openrouter"] as const).forEach(add);
 
   if (order.length === 0) return heuristicReport(f, "No AI provider is configured, so this is a rule-based report.");
 
   const errors: string[] = [];
   for (const provider of order) {
     try {
-      const raw = provider === "gemini" ? await callGemini(f, env, doFetch) : await callGroq(f, env, doFetch);
+      const raw = provider === "gemini" ? await callGemini(f, env, doFetch) : await callCompat(provider, f, env, doFetch);
       return { source: provider, generatedAt: Date.now(), facts: publicFacts(f), ...parseModelJson(raw), disclaimer: DISCLAIMER };
     } catch (err) {
       errors.push(`${provider}: ${(err as Error).message}`);

@@ -20,7 +20,7 @@ export async function POST(req: Request) {
   if (typeof roomId !== "string" || !isValidRoomId(roomId)) return fail(400, "Invalid room.");
   if (typeof code !== "string") return fail(400, "Missing code.");
   const language = isLanguageId(body?.language) ? (body!.language as string) : "javascript";
-  if (!hasProvider()) return fail(503, "AI is not configured on this deployment (no GEMINI_API_KEY or GROQ_API_KEY).");
+  if (!hasProvider()) return fail(503, "AI is not configured on this deployment (no GEMINI_API_KEY, GROQ_API_KEY or OPENROUTER_API_KEY).");
 
   try {
     if (gateEnabled()) {
