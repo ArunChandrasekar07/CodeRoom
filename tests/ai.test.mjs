@@ -185,8 +185,10 @@ test("ai interviewer: prompt escaping, spoken-text cleanup, and a firm ending", 
   assert.equal(t.say, "Nice. Why a map?");
   assert.throws(() => parseTurn(JSON.stringify({ say: "  " })));
   const doFetch = async () => new Response(JSON.stringify({ candidates: [{ content: { parts: [{ text: '{"say":"One more thing?","done":false}' }] } }] }), { status: 200 });
-  const last = await generateTurn({ history: [], text: "ok", code: "", language: "python", turn: 8, maxTurns: 8 }, { GEMINI_API_KEY: "k" }, doFetch);
-  assert.equal(last.done, true, "forced to finish at maxTurns");
+  const last = await generateTurn({ history: [], text: "ok", code: "", language: "python", turn: 7, maxTurns: 8 }, { GEMINI_API_KEY: "k" }, doFetch);
+  assert.equal(last.done, true, "forced to finish on the closing turn");
+  const mid = await generateTurn({ history: [], text: "ok", code: "", language: "python", turn: 6, maxTurns: 8 }, { GEMINI_API_KEY: "k" }, doFetch);
+  assert.equal(mid.done, false, "not forced earlier");
 });
 
 test("transcript reaches the AI prompt but never the public report", async () => {

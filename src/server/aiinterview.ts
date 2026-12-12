@@ -74,7 +74,8 @@ export function parseTurn(raw: string): AiTurnOut {
 export async function generateTurn(i: AiTurnInput, env: Env = process.env, doFetch: FetchLike = fetch): Promise<AiTurnOut> {
   const raw = await askJson(SYSTEM, buildTurnMessage(i), env, doFetch, { temperature: 0.6, maxTokens: 1024, timeoutMs: 20_000 });
   const out = parseTurn(raw);
-  // The interview always ends on schedule, even if the model keeps going.
-  if (i.turn >= i.maxTurns) out.done = true;
+  // The last question is the closing "thank you" turn; end there even if the model forgot the flag
+  // (otherwise the candidate hears a goodbye and is then asked another question).
+  if (i.turn >= i.maxTurns - 1) out.done = true;
   return out;
 }
