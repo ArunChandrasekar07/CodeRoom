@@ -2,7 +2,7 @@
 
 # CodeRoom
 
-**Real-time collaborative coding interviews with sandboxed execution, session replay and AI feedback.**
+**Real-time collaborative coding interviews with sandboxed execution, voice, session replay and AI feedback.**
 
 ![Next.js](https://img.shields.io/badge/Next.js-16-000?logo=nextdotjs)
 ![TypeScript](https://img.shields.io/badge/TypeScript-strict-3178c6?logo=typescript&logoColor=white)
@@ -41,7 +41,13 @@ Sync server (server/)  ──► append-only JSONL event log per room (DATA_DIR)
 Next.js API routes (src/app/api)
    ├─ /api/run     ─┐
    ├─ /api/grade   ─┴─► Runner service (runner/): queue ─► sandboxed process or Docker container
+   ├─ /api/generate     ─► LLM drafts problem ─► reference solution run in the runner ─► sealed tests
+   ├─ /api/copilot      ─► LLM suggests follow-ups from the candidate's code (owner only)
+   ├─ /api/ai-interview ─► one spoken-style AI interviewer turn (rate-limited, live rooms only)
    └─ /api/report  ─► analyze replay + verify grade signatures ─► Gemini / Groq ─► validated JSON
+
+Browser A  ◄── WebRTC audio (peer to peer) ──►  Browser B
+        signalling = SDP/ICE messages carried in Yjs awareness through the same sync server
 ```
 
 - **Hidden tests never reach the browser.** They live in `src/server/problem-tests.json`, are used only in API routes, and
@@ -50,6 +56,7 @@ Next.js API routes (src/app/api)
   `SIGNING_SECRET`. The report ignores any grade event whose signature does not verify or that was replayed.
 - **Reports are advisory.** Facts (verdicts, timings, run counts, paste volume) are computed, not generated. The model only
   writes prose, sees the code as untrusted data, and its JSON output is validated. Without a key you get a rule-based report.
+- **Voice stack.** Audio is peer to peer (WebRTC), so no media passes through any server and the sync server gained no new code. Signalling messages (offer, answer, with ICE candidates bundled in) travel through the Yjs awareness channel; the peer with the lower client ID makes the offer. Only Google STUN is configured, no TURN relay, so very strict networks can fail to connect. Speech to text and text to speech use the browser's built-in Web Speech API (no cost, no audio uploaded by CodeRoom). Spoken lines are appended to the same event log as everything else (`say` events), which is why they replay and reach the report for free.
 - **Execution safety.** The local backend wraps each run in new user, network and PID namespaces with `ulimit` caps and
   refuses to start without them unless `RUNNER_ALLOW_WEAK_ISOLATION=1`. The Docker backend uses no network, cgroup limits, a
   read-only filesystem and dropped capabilities. Both need a host that supports them (see Deploying).
@@ -83,7 +90,8 @@ Copy `.env.example` for the full list. The ones you must set in production:
 | `SYNC_HTTP_URL` | web (server) | HTTP base of the sync server for reports |
 | `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_ANON_KEY` | web | Project URL + publishable key, enables sign-in |
 | `SUPABASE_URL`, `SUPABASE_SERVICE_KEY` | web (server) | Lets delete also remove the recording (service key is secret) |
-| `GEMINI_API_KEY` / `GROQ_API_KEY` | web (server) | Optional, for AI reports |
+| `GEMINI_API_KEY` / `GROQ_API_KEY` | web (server) | Optional: AI reports, problem generator, copilot, AI interviewer |
+| `GEMINI_MODEL`, `GROQ_MODEL` | web (server) | Optional model overrides (Gemini models are auto-discovered if the default is retired) |
 | `SUPABASE_URL`, `SUPABASE_SERVICE_KEY` | sync | Where recordings are stored (or use `DATA_DIR` on a persistent disk) |
 | `ALLOWED_ORIGINS`, `REPLAY_ALLOW_ORIGIN` | sync | Optional: restrict to your web origin |
 
@@ -138,6 +146,7 @@ common wrong paths (`/join/<id>`, `/signin`, `/app`, ...) redirect to the right 
 - The Supabase store and the sign-in flow are tested against a mock Supabase (plus the SQL policies against real Postgres), not a live Supabase project; the Render blueprint is not yet deployed.
 - Verified: unit and integration tests, local browser end-to-end (two users, run, submit, replay, report), runner isolation
   checks on Linux. Not verified: real Gemini/Groq calls, the Docker backend, Windows, deployed hosts.
+- Voice: the WebRTC call, captions and AI interviewer are tested in a real browser with fake audio devices and stubbed speech APIs. Real speech accuracy depends on the browser (recognition works in Chrome, Edge, Safari), and there is no TURN relay, so a call may not connect on strict networks. The AI interviewer and generator were tested with mocked model replies, not live Gemini/Groq output.
 - The default model names are env-overridable (`GEMINI_MODEL`, `GROQ_MODEL`); check them against current provider docs.
 
 ## Measured (2-vCPU sandbox, everything on one machine, `node scripts/loadtest.mjs`)
@@ -149,10 +158,10 @@ common wrong paths (`/join/<id>`, `/signin`, `/app`, ...) redirect to the right 
 ## Project layout
 
 ```
-src/app            Routes: landing, /room/[id], /replay/[id], /api/{run,grade,report}
-src/components     Landing, room workspace, replay view
-src/lib            Room ids, languages, problems (public), starters
-src/server         Judge, grader, signing, rate limit, runner client, report, hidden tests
+src/app            Routes: landing, /room/[id], /replay/[id], /api/{run,grade,report,generate,copilot,ai-interview}
+src/components     Landing, room workspace, voice call + captions, AI interviewer, replay view
+src/lib            Room ids, languages, problems (public), starters, speech helpers
+src/server         Judge, grader, signing, rate limit, runner client, report, LLM client, problem generator, copilot, AI interviewer, hidden tests
 server/            Yjs sync server with durable event log (+ Dockerfile)
 runner/            Sandboxed execution service (+ Dockerfile)
 scripts/           Hidden-test generator, env bootstrap
@@ -166,7 +175,11 @@ tests/             Node test runner suites
 - [x] Problem bank, hidden tests, signed verdicts
 - [x] Durable event log, replay, AI report
 - [x] Accounts, interview history, owner-only data
-- [ ] Team workspaces, shareable read-only report links
+- [x] Shareable read-only report links
+- [x] AI problem generator with verified hidden tests, interviewer AI copilot
+- [x] In-room voice call, live captions and transcript, AI voice interviewer
+- [ ] TURN relay for strict networks
+- [ ] Team workspaces
 
 ## License
 
