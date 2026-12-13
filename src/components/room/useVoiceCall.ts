@@ -37,6 +37,8 @@ export function useVoiceCall(awareness: Awareness | null, myId: number) {
   const [muted, setMuted] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [peers, setPeers] = useState<{ id: number; stream: MediaStream }[]>([]);
+  // Other people who are in the voice call right now, so someone who has not joined can be told and offered a Join button.
+  const [callers, setCallers] = useState<{ id: number; name: string }[]>([]);
   const local = useRef<MediaStream | null>(null);
   const pcs = useRef(new Map<number, RTCPeerConnection>());
   const outbox = useRef<Signal[]>([]);
@@ -184,7 +186,23 @@ export function useVoiceCall(awareness: Awareness | null, myId: number) {
     setMuted(next);
   }, [muted]);
 
+  useEffect(() => {
+    if (!awareness) return;
+    const scan = () => {
+      const out: { id: number; name: string }[] = [];
+      awareness.getStates().forEach((st, id) => {
+        if (id === myId) return;
+        const state = st as { call?: boolean; user?: { name?: string } };
+        if (state.call === true) out.push({ id, name: state.user?.name || "Someone" });
+      });
+      setCallers((prev) => (prev.length === out.length && prev.every((p, i) => p.id === out[i].id) ? prev : out));
+    };
+    scan();
+    awareness.on("change", scan);
+    return () => awareness.off("change", scan);
+  }, [awareness, myId]);
+
   useEffect(() => () => leave(), [leave]);
 
-  return { inCall, muted, error, peers, join, leave, toggleMute, dismissError: () => setError(null) };
+  return { inCall, muted, error, peers, callers, join, leave, toggleMute, dismissError: () => setError(null) };
 }

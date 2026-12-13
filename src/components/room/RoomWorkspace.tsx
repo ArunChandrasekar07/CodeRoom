@@ -7,7 +7,7 @@ import Editor from "@monaco-editor/react";
 import type { editor as MonacoEditor } from "monaco-editor";
 import * as Y from "yjs";
 import { WebsocketProvider } from "y-websocket";
-import { Check, Copy, Film, LayoutDashboard, Lock, Power, Timer, Play, Send, Wifi, WifiOff } from "lucide-react";
+import { Check, ClipboardPaste, Copy, Film, LayoutDashboard, Lock, Power, Timer, Play, Send, Wifi, WifiOff } from "lucide-react";
 import { Logo } from "@/components/Logo";
 import { useAuth } from "@/components/auth/AuthProvider";
 import { getSupabase } from "@/lib/supabase";
@@ -184,6 +184,9 @@ export function RoomWorkspace({ roomId, identity: idProp, isOwner, canControl, d
   // Interviewer-only live notices: who joined or left, and large pastes by the candidate.
   const peersSeen = useRef<Map<number, string> | null>(null);
   const pasteSeen = useRef<Map<number, number>>(new Map());
+  // Everything pasted into the editor from outside it, newest last. Interviewer-only and in memory (live view, never stored).
+  const [pastes, setPastes] = useState<{ who: string; n: number; lines: number; at: number }[]>([]);
+  const [pasteOpen, setPasteOpen] = useState(false);
   useEffect(() => {
     if (!isOwner || !provider) return;
     const check = () => {
@@ -192,10 +195,14 @@ export function RoomWorkspace({ roomId, identity: idProp, isOwner, canControl, d
         const u = (st as { user?: { name: string; role?: string; uid?: string } }).user;
         // Another tab of the same person is not a new arrival.
         if (u && id !== ydoc.clientID && u.uid !== identity.uid) current.set(id, u.name);
-        const paste = (st as { paste?: { n: number; at: number } }).paste;
+        const paste = (st as { paste?: { n: number; lines?: number; at: number } }).paste;
         if (paste && id !== ydoc.clientID && u?.uid !== identity.uid && (pasteSeen.current.get(id) ?? 0) < paste.at) {
           pasteSeen.current.set(id, paste.at);
-          if (u && peersSeen.current) showNotice(`${u.name} pasted ${paste.n} characters into the editor.`);
+          if (u && peersSeen.current) {
+            const lines = paste.lines ?? 1;
+            setPastes((p) => [...p.slice(-49), { who: u.name, n: paste.n, lines, at: paste.at }]);
+            showNotice(`${u.name} pasted ${lines} line${lines === 1 ? "" : "s"} (${paste.n} characters) into the editor.`);
+          }
         }
       });
       const prev = peersSeen.current;
@@ -216,11 +223,29 @@ export function RoomWorkspace({ roomId, identity: idProp, isOwner, canControl, d
   // Candidates announce large pastes to the interviewer (ephemeral, never stored).
   useEffect(() => {
     if (!editor || !provider || isOwner) return;
+    // Code the candidate copied or cut INSIDE the editor and pastes back (moving a block around) is not outside help.
+    const norm = (t: string) => t.replace(/\r\n/g, "\n").replace(/[ \t]+$/gm, "").trim();
+    let inside = "";
+    const remember = () => {
+      const model = editor.getModel();
+      const sel = editor.getSelection();
+      if (!model || !sel) return;
+      inside = norm(sel.isEmpty() ? model.getLineContent(sel.startLineNumber) : model.getValueInRange(sel));
+    };
+    const dom = editor.getDomNode();
+    dom?.addEventListener("copy", remember, true);
+    dom?.addEventListener("cut", remember, true);
     const d = editor.onDidPaste((ev) => {
-      const n = editor.getModel()?.getValueInRange(ev.range).length ?? 0;
-      if (n >= 40) provider.awareness.setLocalStateField("paste", { n, at: Date.now() });
+      const text = editor.getModel()?.getValueInRange(ev.range) ?? "";
+      if (text.length >= 40 && norm(text) !== inside) {
+        provider.awareness.setLocalStateField("paste", { n: text.length, lines: text.split("\n").length, at: Date.now() });
+      }
     });
-    return () => d.dispose();
+    return () => {
+      d.dispose();
+      dom?.removeEventListener("copy", remember, true);
+      dom?.removeEventListener("cut", remember, true);
+    };
   }, [editor, provider, isOwner]);
 
   const endInterview = async () => {
@@ -609,6 +634,28 @@ export function RoomWorkspace({ roomId, identity: idProp, isOwner, canControl, d
               </span>
             ))}
           </div>
+          {isOwner && pastes.length > 0 && (
+            <div className="relative">
+              <button onClick={() => setPasteOpen((o) => !o)} className="btn-ghost !py-1.5 text-xs !border-amber-400/40 text-amber-300" aria-label={`${pastes.length} paste${pastes.length === 1 ? "" : "s"} from outside the editor`} aria-expanded={pasteOpen} title="Code pasted into the editor from outside it. Click for details.">
+                <ClipboardPaste size={14} /> <span>{pastes.length}</span>
+                <span className="hidden sm:inline">pasted</span>
+              </button>
+              {pasteOpen && (
+                <div role="dialog" aria-label="Paste log" className="absolute right-0 top-full z-40 mt-2 w-72 rounded-xl border border-line bg-surface p-3 text-xs shadow-2xl">
+                  <p className="mb-2 font-semibold text-slate-100">Pasted from outside the editor</p>
+                  <ul className="max-h-56 space-y-1.5 overflow-y-auto">
+                    {[...pastes].reverse().map((p, i) => (
+                      <li key={i} className="flex justify-between gap-2 text-slate-300">
+                        <span className="truncate">{p.who}: {p.lines} line{p.lines === 1 ? "" : "s"}, {p.n} chars</span>
+                        <span className="shrink-0 font-mono text-muted">{new Date(p.at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" })}</span>
+                      </li>
+                    ))}
+                  </ul>
+                  <p className="mt-2 text-[11px] text-muted">A flag, not proof. Ask them to walk through that part of the code.</p>
+                </div>
+              )}
+            </div>
+          )}
           {isOwner && (
             <button onClick={copyLink} className="btn-ghost !py-1.5 text-xs" aria-label="Copy invite link">
               {copied ? <Check size={14} className="text-accent" /> : <Copy size={14} />}

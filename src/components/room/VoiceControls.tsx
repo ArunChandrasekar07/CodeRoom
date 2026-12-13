@@ -48,6 +48,8 @@ export function VoiceControls({
 }) {
   const call = useVoiceCall(awareness, myId);
   const [capErr, setCapErr] = useState<string | null>(null);
+  // Offer to join when someone else starts the call; dismissed until the call empties and someone starts a new one.
+  const [dismissedCall, setDismissedCall] = useState(false);
   const sttOk = sttSupported();
   const say = useRef(onSay);
   say.current = onSay;
@@ -81,6 +83,11 @@ export function VoiceControls({
     };
   }, [captionsOn, role, name]);
 
+  useEffect(() => {
+    if (call.callers.length === 0) setDismissedCall(false);
+  }, [call.callers.length]);
+  const showInvite = !call.inCall && call.callers.length > 0 && !dismissedCall && !disabled;
+
   const btn = "inline-flex h-9 items-center gap-1.5 rounded-lg border border-line bg-surface px-2.5 text-xs font-medium text-slate-200 transition hover:border-brand/50 disabled:opacity-50";
   const err = call.error || capErr;
 
@@ -107,6 +114,21 @@ export function VoiceControls({
           <Captions size={14} />
           <span className="hidden lg:inline">Captions</span>
         </button>
+      )}
+      {showInvite && (
+        <div role="alert" data-testid="call-invite" className="fixed left-1/2 top-16 z-50 flex w-[min(94vw,26rem)] -translate-x-1/2 items-center gap-3 rounded-xl border border-accent/40 bg-surface/95 px-3 py-2.5 text-sm text-slate-100 shadow-2xl backdrop-blur">
+          <Mic size={16} className="shrink-0 text-accent" />
+          <span className="min-w-0 flex-1">
+            <b className="font-semibold">{call.callers[0].name}</b> turned on the voice call.
+            <span className="block text-xs text-muted">Join to talk. Your microphone only turns on when you press Join.</span>
+          </span>
+          <button type="button" onClick={() => void call.join()} className="shrink-0 rounded-lg bg-accent px-3 py-1.5 text-xs font-semibold text-bg">
+            Join
+          </button>
+          <button type="button" onClick={() => setDismissedCall(true)} aria-label="Dismiss" className="shrink-0 rounded-md px-1.5 text-muted hover:text-slate-200">
+            ✕
+          </button>
+        </div>
       )}
       {call.peers.map((p) => (
         <RemoteAudio key={p.id} stream={p.stream} />

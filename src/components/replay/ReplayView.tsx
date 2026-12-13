@@ -64,11 +64,11 @@ export function ReplayView({ roomId }: { roomId: string }) {
   // Height (px) of the timeline panel under the editor; null = automatic. Dragged by the divider, remembered per browser.
   const [panelH, setPanelH] = useState<number | null>(null);
   const colRef = useRef<HTMLDivElement | null>(null);
-  const clampPanel = (h: number) => Math.round(Math.min(Math.max(h, 96), Math.max(160, (colRef.current?.clientHeight ?? 700) - 140)));
+  const clampPanel = (h: number) => Math.round(Math.min(Math.max(h, 170), Math.max(200, (colRef.current?.clientHeight ?? 700) - 140)));
   useEffect(() => {
     try {
       const v = Number(localStorage.getItem("coderoom.replayPanelH"));
-      if (Number.isFinite(v) && v >= 96) setPanelH(v);
+      if (Number.isFinite(v) && v >= 170) setPanelH(v);
     } catch {}
   }, []);
   const savePanel = (h: number | null) => {
@@ -351,7 +351,8 @@ export function ReplayView({ roomId }: { roomId: string }) {
               <span className="absolute inset-x-0 top-1/2 h-px -translate-y-1/2 bg-line transition-colors group-hover:h-[3px] group-hover:bg-brand/70 group-focus-visible:h-[3px] group-focus-visible:bg-brand group-active:h-[3px] group-active:bg-brand" />
               <span className="absolute left-1/2 top-1/2 h-1 w-10 -translate-x-1/2 -translate-y-1/2 rounded-full bg-slate-600 transition-colors group-hover:bg-brand-soft group-active:bg-brand" />
             </div>
-            <div className={`shrink-0 border-t border-line bg-surface/60 p-4 ${panelH !== null ? "overflow-y-auto" : ""}`} style={panelH !== null ? { height: panelH } : undefined}>
+            <div className="flex shrink-0 flex-col border-t border-line bg-surface/60" style={panelH !== null ? { height: panelH } : undefined}>
+              <div className="shrink-0 px-4 pt-4">
               {truncated && <p className="mb-2 text-xs text-amber-300">This recording hit its size cap, so the start may be missing.</p>}
               <div className="relative">
                 <input
@@ -393,7 +394,9 @@ export function ReplayView({ roomId }: { roomId: string }) {
                 </div>
                 <span className="font-mono text-xs text-muted">{fmt(pos)} / {fmt(duration)}{skippedMs > 0 && <span className="block text-subtle sm:ml-2 sm:inline">{Math.round(skippedMs / 60_000)} min idle skipped</span>}</span>
               </div>
-              <div className={`mt-3 flex flex-wrap gap-1.5 pr-1 ${panelH === null ? "max-h-24 overflow-y-auto" : ""}`}>
+              </div>
+              {/* Only this list scrolls, so the timeline, Play and Speed always stay where they are. */}
+              <div className={`flex flex-wrap content-start gap-1.5 px-4 pb-4 pt-3 ${panelH === null ? "max-h-32 shrink-0 overflow-y-auto" : "min-h-0 flex-1 overflow-y-auto"}`}>
                 {final.markers.map((m, i) => (
                   <button
                     key={i}
