@@ -610,7 +610,17 @@ export function RoomWorkspace({ roomId, identity: idProp, isOwner, canControl, d
             ))}
           </div>
           {isOwner && (
+            <button onClick={copyLink} className="btn-ghost !py-1.5 text-xs" aria-label="Copy invite link">
+              {copied ? <Check size={14} className="text-accent" /> : <Copy size={14} />}
+              <span className="hidden sm:inline">{copied ? "Copied" : "Invite"}</span>
+            </button>
+          )}
+          {!ended && (
+            <VoiceControls awareness={provider?.awareness ?? null} myId={ydoc.clientID} role={isOwner ? "interviewer" : "candidate"} name={identity.name} captionsOn={captionsOn && !aiRunning} captionsLocked={aiRunning} onCaptions={(on) => setCaptionsOn(on && !aiRunning)} onSay={onSay} />
+          )}
+          {isOwner && (
             <>
+              <span aria-hidden className="hidden h-5 w-px bg-line sm:block" />
               <Link href="/dashboard" className="btn-ghost !py-1.5 text-xs" title="Back to your interview history" aria-label="Dashboard">
                 <LayoutDashboard size={14} /> <span className="hidden sm:inline">Dashboard</span>
               </Link>
@@ -621,15 +631,6 @@ export function RoomWorkspace({ roomId, identity: idProp, isOwner, canControl, d
                 <Power size={14} /> <span className="hidden sm:inline">End interview</span>
               </button>
             </>
-          )}
-          {!ended && (
-            <VoiceControls awareness={provider?.awareness ?? null} myId={ydoc.clientID} role={isOwner ? "interviewer" : "candidate"} name={identity.name} captionsOn={captionsOn && !aiRunning} captionsLocked={aiRunning} onCaptions={(on) => setCaptionsOn(on && !aiRunning)} onSay={onSay} />
-          )}
-          {isOwner && (
-            <button onClick={copyLink} className="btn-ghost !py-1.5 text-xs" aria-label="Copy invite link">
-              {copied ? <Check size={14} className="text-accent" /> : <Copy size={14} />}
-              <span className="hidden sm:inline">{copied ? "Copied" : "Invite"}</span>
-            </button>
           )}
         </div>
       </header>
