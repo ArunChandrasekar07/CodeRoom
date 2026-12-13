@@ -272,7 +272,7 @@ export function RoomWorkspace({ roomId, identity: idProp, isOwner, canControl, d
       for (const e of events.toArray()) {
         if (e.type !== "say" || typeof e.text !== "string") continue;
         const role = e.role === "ai" || e.role === "interviewer" ? e.role : "candidate";
-        out.push({ t: Number(e.t) || 0, role, by: String(e.by ?? ""), text: e.text.slice(0, 600) });
+        out.push({ t: Number(e.t) || 0, role, by: String(e.by ?? ""), text: e.text.slice(0, 600), run: typeof e.run === "number" ? e.run : undefined });
       }
       setSays(out.slice(-40));
     };
@@ -283,7 +283,7 @@ export function RoomWorkspace({ roomId, identity: idProp, isOwner, canControl, d
 
   const onSay = useCallback(
     (l: SayLine) => {
-      events.push([{ t: l.t, type: "say", by: l.by, role: l.role, text: l.text }]);
+      events.push([{ t: l.t, type: "say", by: l.by, role: l.role, text: l.text, ...(l.run !== undefined ? { run: l.run } : {}) }]);
     },
     [events]
   );
@@ -293,9 +293,22 @@ export function RoomWorkspace({ roomId, identity: idProp, isOwner, canControl, d
   useEffect(() => {
     if (aiTalking) setDockKept(true);
   }, [aiTalking]);
-  const startAi = (maxTurns: number, focus: string) => meta.set("aiInterview", { on: true, maxTurns, focus, at: Date.now() });
-  const stopAi = () => meta.set("aiInterview", { on: false, maxTurns: ai?.maxTurns ?? 8, focus: ai?.focus ?? "", at: Date.now(), done: true });
-  const finishAi = useCallback(() => meta.set("aiInterview", { on: false, maxTurns: 8, focus: "", at: Date.now(), done: true }), [meta]);
+  const startAi = (maxTurns: number, focus: string) => {
+    const now = Date.now();
+    meta.set("aiInterview", { on: true, maxTurns, focus, at: now, run: now });
+  };
+  // Stopping or finishing keeps the run id, so the transcript and the question count stay attached to that run.
+  const stopAi = () => meta.set("aiInterview", { on: false, maxTurns: ai?.maxTurns ?? 8, focus: ai?.focus ?? "", at: Date.now(), run: ai?.run ?? Date.now(), done: true });
+  const finishAi = useCallback(() => {
+    const cur = parseAi(meta.get("aiInterview"));
+    if (!cur || !cur.on) return; // already finished or stopped
+    meta.set("aiInterview", { on: false, maxTurns: cur.maxTurns, focus: cur.focus, at: Date.now(), run: cur.run, done: true });
+  }, [meta]);
+  // The one candidate who drives the AI interview: lowest client id among non-interviewer peers.
+  const aiDriver = (() => {
+    const ids = peers.filter((p) => p.role !== "interviewer").map((p) => p.id);
+    return ids.length === 0 || Math.min(...ids) === ydoc.clientID;
+  })();
   const aiContext = useCallback(
     () => ({
       code: ydoc.getText("code").toString(),
@@ -763,7 +776,7 @@ export function RoomWorkspace({ roomId, identity: idProp, isOwner, canControl, d
           </div>
         </aside>
       </div>
-      {ai && (aiTalking || dockKept) && !isOwner && !ended && <AiCandidateDock ai={ai} says={says} roomId={roomId} name={identity.name} getContext={aiContext} onSay={onSay} onDone={finishAi} onClose={() => setDockKept(false)} />}
+      {ai && (aiTalking || dockKept) && !isOwner && !ended && <AiCandidateDock key={ai.run} ai={ai} says={says} roomId={roomId} name={identity.name} driver={aiDriver} getContext={aiContext} onSay={onSay} onDone={finishAi} onClose={() => setDockKept(false)} />}
       {customOpen && canControl && <CustomProblemDialog roomId={roomId} minutes={limitMin} initial={custom} onCancel={() => setCustomOpen(false)} onSave={saveCustom} />}
     </div>
   );

@@ -11,6 +11,8 @@ export interface AiState {
   maxTurns: number;
   focus: string;
   at: number;
+  /** Stable id of one interview run (the start time). Lines are tagged with it so old runs never count. */
+  run: number;
   done: boolean;
 }
 
@@ -22,19 +24,22 @@ export function parseAi(v: unknown): AiState | null {
     maxTurns: typeof o.maxTurns === "number" ? Math.min(Math.max(Math.round(o.maxTurns), 3), 15) : 8,
     focus: typeof o.focus === "string" ? o.focus.slice(0, 200) : "",
     at: o.at,
+    run: typeof o.run === "number" ? o.run : o.at,
     done: o.done === true,
   };
 }
 
-const aiLines = (says: SayLine[]) => says.filter((s) => s.role === "ai");
+/** Only the lines of the current interview run, so earlier runs and plain captions never inflate the count. */
+const runLines = (says: SayLine[], ai: AiState | null) => (ai ? says.filter((s) => s.run === ai.run) : []);
+const aiLines = (says: SayLine[], ai: AiState | null) => runLines(says, ai).filter((s) => s.role === "ai");
 
 /** Interviewer side: start or stop the AI interviewer, and watch the conversation. */
 export function AiOwnerPanel({ ai, says, onStart, onStop, disabled }: { ai: AiState | null; says: SayLine[]; onStart: (maxTurns: number, focus: string) => void; onStop: () => void; disabled?: boolean }) {
   const [turns, setTurns] = useState(8);
   const [focus, setFocus] = useState("");
   const running = !!ai?.on;
-  const asked = aiLines(says).length;
-  const convo = says.filter((s) => s.role === "ai" || s.role === "candidate").slice(-8);
+  const asked = Math.min(aiLines(says, ai).length, ai?.maxTurns ?? 0);
+  const convo = runLines(says, ai).filter((s) => s.role === "ai" || s.role === "candidate").slice(-8);
   const field = "w-full rounded-lg border border-line bg-bg px-3 py-2 text-xs text-white placeholder:text-subtle focus:border-brand/60 focus:outline-none focus:ring-2 focus:ring-brand/30";
 
   return (
@@ -96,7 +101,7 @@ interface Ctx {
 }
 
 /** Candidate side: speaks the AI's questions, listens for the answer, and sends it on. Runs only in the candidate's browser. */
-export function AiCandidateDock({ ai, says, roomId, name, getContext, onSay, onDone, onClose }: { ai: AiState; says: SayLine[]; roomId: string; name: string; getContext: () => Ctx; onSay: (l: SayLine) => void; onDone: () => void; onClose: () => void }) {
+export function AiCandidateDock({ ai, says, roomId, name, driver, getContext, onSay: emitSay, onDone, onClose }: { ai: AiState; says: SayLine[]; roomId: string; name: string; driver: boolean; getContext: () => Ctx; onSay: (l: SayLine) => void; onDone: () => void; onClose: () => void }) {
   const [complete, setComplete] = useState(false);
   const [phase, setPhase] = useState<Phase>("idle");
   const [err, setErr] = useState<string | null>(null);
@@ -106,11 +111,13 @@ export function AiCandidateDock({ ai, says, roomId, name, getContext, onSay, onD
   const rec = useRef<Recognizer | null>(null);
   const alive = useRef(true);
   const busy = useRef(false);
-  const saysRef = useRef(says);
-  saysRef.current = says;
-  const lastText = useRef("");
   const aiRef = useRef(ai);
   aiRef.current = ai;
+  const saysRef = useRef<SayLine[]>([]);
+  saysRef.current = runLines(says, ai);
+  const lastText = useRef("");
+  // Every line this dock speaks is tagged with the run it belongs to.
+  const onSay = useCallback((l: SayLine) => emitSay({ ...l, run: aiRef.current.run }), [emitSay]);
   const sttOk = sttSupported();
 
   const stopListening = useCallback(() => {
@@ -222,7 +229,7 @@ export function AiCandidateDock({ ai, says, roomId, name, getContext, onSay, onD
     }
   }, [ai.on, started, complete, stopListening]);
 
-  const lastAi = [...says].reverse().find((s) => s.role === "ai");
+  const lastAi = [...saysRef.current].reverse().find((s) => s.role === "ai");
   const status: Record<Phase, string> = {
     idle: "Ready when you are",
     speaking: "The interviewer is speaking…",
@@ -231,6 +238,17 @@ export function AiCandidateDock({ ai, says, roomId, name, getContext, onSay, onD
     done: complete ? "Interview complete. Thank you!" : "The AI interviewer was stopped.",
     error: "Something went wrong",
   };
+
+  // Only ONE participant drives the interview (the lowest id among candidates). Anyone else watching must not
+  // ask questions or say thank-you, or the same interview would be advanced once per open tab.
+  if (!driver) {
+    if (!ai.on) return null;
+    return (
+      <div role="status" className="fixed bottom-4 left-1/2 z-40 w-[min(94vw,28rem)] -translate-x-1/2 rounded-2xl border border-line bg-surface/95 p-3 text-center text-xs text-slate-300 shadow-2xl backdrop-blur">
+        The AI interviewer is talking with another participant.
+      </div>
+    );
+  }
 
   return (
     <div role="dialog" aria-label="AI interviewer" className="fixed bottom-4 left-1/2 z-40 w-[min(94vw,34rem)] -translate-x-1/2 rounded-2xl border border-brand/40 bg-surface/95 p-4 shadow-2xl backdrop-blur">

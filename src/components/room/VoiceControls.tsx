@@ -11,6 +11,8 @@ export interface SayLine {
   role: "ai" | "interviewer" | "candidate";
   by: string;
   text: string;
+  /** Which AI interview run this line belongs to (AiState.run); absent for plain captions. */
+  run?: number;
 }
 
 /** Plays the other person's audio. Kept mounted for the whole call. */
