@@ -61,6 +61,50 @@ export function ReplayView({ roomId }: { roomId: string }) {
   const [pos, setPos] = useState(0); // ms from start
   const [playing, setPlaying] = useState(false);
   const [speed, setSpeed] = useState(8);
+  // Height (px) of the timeline panel under the editor; null = automatic. Dragged by the divider, remembered per browser.
+  const [panelH, setPanelH] = useState<number | null>(null);
+  const colRef = useRef<HTMLDivElement | null>(null);
+  const clampPanel = (h: number) => Math.round(Math.min(Math.max(h, 96), Math.max(160, (colRef.current?.clientHeight ?? 700) - 140)));
+  useEffect(() => {
+    try {
+      const v = Number(localStorage.getItem("coderoom.replayPanelH"));
+      if (Number.isFinite(v) && v >= 96) setPanelH(v);
+    } catch {}
+  }, []);
+  const savePanel = (h: number | null) => {
+    setPanelH(h);
+    try {
+      if (h === null) localStorage.removeItem("coderoom.replayPanelH");
+      else localStorage.setItem("coderoom.replayPanelH", String(h));
+    } catch {}
+  };
+  const startDrag = (e: React.PointerEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    const startY = e.clientY;
+    const panel = (e.currentTarget.nextElementSibling as HTMLElement | null)?.getBoundingClientRect().height ?? 200;
+    const target = e.currentTarget;
+    target.setPointerCapture(e.pointerId);
+    let last = panel;
+    const move = (ev: PointerEvent) => {
+      last = clampPanel(panel + (startY - ev.clientY));
+      setPanelH(last);
+    };
+    const up = () => {
+      target.removeEventListener("pointermove", move);
+      target.removeEventListener("pointerup", up);
+      target.removeEventListener("pointercancel", up);
+      savePanel(last);
+    };
+    target.addEventListener("pointermove", move);
+    target.addEventListener("pointerup", up);
+    target.addEventListener("pointercancel", up);
+  };
+  const nudgePanel = (e: React.KeyboardEvent<HTMLDivElement>) => {
+    const cur = (e.currentTarget.nextElementSibling as HTMLElement | null)?.getBoundingClientRect().height ?? 200;
+    if (e.key === "ArrowUp") { e.preventDefault(); savePanel(clampPanel(cur + 24)); }
+    else if (e.key === "ArrowDown") { e.preventDefault(); savePanel(clampPanel(cur - 24)); }
+    else if (e.key === "Home" || e.key === "Escape") { e.preventDefault(); savePanel(null); }
+  };
   const [report, setReport] = useState<Report | null>(null);
   const [reporting, setReporting] = useState(false);
   const [reportError, setReportError] = useState<string | null>(null);
@@ -283,7 +327,7 @@ export function ReplayView({ roomId }: { roomId: string }) {
 
       {recs && final && (
         <div className="grid min-h-0 flex-1 lg:grid-cols-[1fr_420px]">
-          <div className="flex min-h-0 flex-col border-line lg:border-r">
+          <div ref={colRef} className="flex min-h-0 flex-col border-line lg:border-r">
             <div className="h-[50vh] min-h-0 lg:h-auto lg:flex-1">
               <Editor
                 height="100%"
@@ -294,7 +338,20 @@ export function ReplayView({ roomId }: { roomId: string }) {
                 options={{ readOnly: true, fontSize: 14, fontFamily: EDITOR_FONT, minimap: { enabled: false }, scrollBeyondLastLine: false, padding: { top: 16 }, automaticLayout: true }}
               />
             </div>
-            <div className="shrink-0 border-t border-line bg-surface/60 p-4">
+            <div
+              role="separator"
+              aria-orientation="horizontal"
+              aria-label="Resize the timeline panel (drag, or use the up and down arrow keys; double-click to reset)"
+              tabIndex={0}
+              onPointerDown={startDrag}
+              onKeyDown={nudgePanel}
+              onDoubleClick={() => savePanel(null)}
+              className="group relative z-10 -my-1 h-2 shrink-0 cursor-row-resize touch-none select-none outline-none"
+            >
+              <span className="absolute inset-x-0 top-1/2 h-px -translate-y-1/2 bg-line transition-colors group-hover:h-[3px] group-hover:bg-brand/70 group-focus-visible:h-[3px] group-focus-visible:bg-brand group-active:h-[3px] group-active:bg-brand" />
+              <span className="absolute left-1/2 top-1/2 h-1 w-10 -translate-x-1/2 -translate-y-1/2 rounded-full bg-slate-600 transition-colors group-hover:bg-brand-soft group-active:bg-brand" />
+            </div>
+            <div className={`shrink-0 border-t border-line bg-surface/60 p-4 ${panelH !== null ? "overflow-y-auto" : ""}`} style={panelH !== null ? { height: panelH } : undefined}>
               {truncated && <p className="mb-2 text-xs text-amber-300">This recording hit its size cap, so the start may be missing.</p>}
               <div className="relative">
                 <input
@@ -336,7 +393,7 @@ export function ReplayView({ roomId }: { roomId: string }) {
                 </div>
                 <span className="font-mono text-xs text-muted">{fmt(pos)} / {fmt(duration)}{skippedMs > 0 && <span className="block text-subtle sm:ml-2 sm:inline">{Math.round(skippedMs / 60_000)} min idle skipped</span>}</span>
               </div>
-              <div className="mt-3 flex max-h-24 flex-wrap gap-1.5 overflow-y-auto pr-1">
+              <div className={`mt-3 flex flex-wrap gap-1.5 pr-1 ${panelH === null ? "max-h-24 overflow-y-auto" : ""}`}>
                 {final.markers.map((m, i) => (
                   <button
                     key={i}
