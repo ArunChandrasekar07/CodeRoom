@@ -185,8 +185,8 @@ test("ai interviewer: prompt escaping, spoken-text cleanup, and a firm ending", 
   assert.equal(t.say, "Nice. Why a map?");
   assert.throws(() => parseTurn(JSON.stringify({ say: "  " })));
   const doFetch = async () => new Response(JSON.stringify({ candidates: [{ content: { parts: [{ text: '{"say":"One more thing?","done":false}' }] } }] }), { status: 200 });
-  const last = await generateTurn({ history: [], text: "ok", code: "", language: "python", turn: 7, maxTurns: 8 }, { GEMINI_API_KEY: "k" }, doFetch);
-  assert.equal(last.done, true, "forced to finish on the closing turn");
+  const last = await generateTurn({ history: [], text: "ok", code: "", language: "python", turn: 8, maxTurns: 8 }, { GEMINI_API_KEY: "k" }, doFetch);
+  assert.equal(last.done, true, "forced to finish on the closing turn (after the 8th answer)");
   assert.equal(last.say.includes("?"), false, "the closing message never ends on an unanswerable question");
   assert.match(last.say, /thank/i, "the closing message thanks the candidate");
   const { closingLine } = await import("../src/server/aiinterview.ts");
@@ -195,10 +195,23 @@ test("ai interviewer: prompt escaping, spoken-text cleanup, and a firm ending", 
   assert.equal(closingLine("Thank you, the interviewer will review this."), "Thank you, the interviewer will review this.");
   assert.equal(closingLine("Why a map?"), "Thank you for your time. That was my last question, and the interviewer will review your session shortly.");
   const buildMsg = (await import("../src/server/aiinterview.ts")).buildTurnMessage;
-  assert.match(buildMsg({ history: [], text: "", code: "", language: "py", turn: 7, maxTurns: 8 }), /"closing":true/);
-  assert.match(buildMsg({ history: [], text: "", code: "", language: "py", turn: 6, maxTurns: 8 }), /"closing":false/);
-  const mid = await generateTurn({ history: [], text: "ok", code: "", language: "python", turn: 6, maxTurns: 8 }, { GEMINI_API_KEY: "k" }, doFetch);
-  assert.equal(mid.done, false, "not forced earlier");
+  assert.match(buildMsg({ history: [], text: "", code: "", language: "py", turn: 8, maxTurns: 8 }), /"closing":true/);
+  assert.match(buildMsg({ history: [], text: "", code: "", language: "py", turn: 7, maxTurns: 8 }), /"closing":false/);
+  const mid = await generateTurn({ history: [], text: "ok", code: "", language: "python", turn: 7, maxTurns: 8 }, { GEMINI_API_KEY: "k" }, doFetch);
+  assert.equal(mid.done, false, "the 8th question is still a real question");
+});
+
+test("ai interviewer: N questions are asked and answered, then exactly one goodbye", async () => {
+  const { generateTurn } = await import("../src/server/aiinterview.ts");
+  // Worst case model: always asks a question and never sets done.
+  const doFetch = async () => new Response(JSON.stringify({ candidates: [{ content: { parts: [{ text: '{"say":"Good. Can you go deeper?","done":false}' }] } }] }), { status: 200 });
+  const N = 4;
+  const outs = [];
+  for (let turn = 0; turn <= N; turn++) outs.push(await generateTurn({ history: [], text: "answer", code: "", language: "python", turn, maxTurns: N }, { GEMINI_API_KEY: "k" }, doFetch));
+  assert.deepEqual(outs.map((o) => o.done), [false, false, false, false, true], "done only after the 4th answer");
+  assert.deepEqual(outs.slice(0, N).map((o) => o.say.includes("?")), [true, true, true, true], "all 4 turns before the end are real questions");
+  assert.equal(outs[N].say.includes("?"), false, "the goodbye has no question");
+  assert.match(outs[N].say, /thank/i);
 });
 
 test("transcript reaches the AI prompt but never the public report", async () => {
