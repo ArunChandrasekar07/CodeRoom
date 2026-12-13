@@ -48,6 +48,10 @@ export function VoiceControls({
   const sttOk = sttSupported();
   const say = useRef(onSay);
   say.current = onSay;
+  // The parent passes fresh callbacks on every render. Keep them in refs so a re-render (timer ticks, cursors, new captions)
+  // never tears down and restarts the speech recogniser, which would cut words off mid-sentence.
+  const setCaptions = useRef(onCaptions);
+  setCaptions.current = onCaptions;
 
   // Live captions: the browser listens to YOUR microphone and shares what you said as text, so both sides (and the replay) get a transcript.
   useEffect(() => {
@@ -63,7 +67,7 @@ export function VoiceControls({
         if (c === "not-allowed" || c === "service-not-allowed") {
           setCapErr("Microphone access was blocked for captions.");
           stopped = true;
-          onCaptions(false);
+          setCaptions.current(false);
         }
       },
     });
@@ -72,7 +76,7 @@ export function VoiceControls({
       stopped = true;
       rec?.stop();
     };
-  }, [captionsOn, role, name, onCaptions]);
+  }, [captionsOn, role, name]);
 
   const btn = "inline-flex h-9 items-center gap-1.5 rounded-lg border border-line bg-surface px-2.5 text-xs font-medium text-slate-200 transition hover:border-brand/50 disabled:opacity-50";
   const err = call.error || capErr;
@@ -116,7 +120,7 @@ export function VoiceControls({
 export function CaptionBar({ lines }: { lines: SayLine[] }) {
   if (lines.length === 0) return null;
   return (
-    <div aria-live="polite" className="shrink-0 border-b border-line bg-black/40 px-4 py-1.5 text-center text-xs text-slate-200">
+    <div aria-live="polite" data-testid="caption-bar" className="shrink-0 border-b border-line bg-black/40 px-4 py-1.5 text-center text-xs text-slate-200">
       {lines.slice(-2).map((l, i) => (
         <p key={l.t + ":" + i} className="truncate">
           <span className={l.role === "ai" ? "text-accent" : l.role === "interviewer" ? "text-brand-soft" : "text-amber-200"}>{l.role === "ai" ? "AI interviewer" : l.by}:</span> {l.text}
