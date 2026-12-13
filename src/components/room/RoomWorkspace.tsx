@@ -183,9 +183,9 @@ export function RoomWorkspace({ roomId, identity: idProp, isOwner, canControl, d
 
   // Interviewer-only live notices: who joined or left, and large pastes by the candidate.
   const peersSeen = useRef<Map<number, string> | null>(null);
-  const pasteSeen = useRef<Map<number, number>>(new Map());
   // Everything pasted into the editor from outside it, newest last. Interviewer-only and in memory (live view, never stored).
   const [pastes, setPastes] = useState<{ who: string; n: number; lines: number; at: number }[]>([]);
+  const pastesKnown = useRef<number | null>(null);
   const [pasteOpen, setPasteOpen] = useState(false);
   useEffect(() => {
     if (!isOwner || !provider) return;
@@ -195,15 +195,6 @@ export function RoomWorkspace({ roomId, identity: idProp, isOwner, canControl, d
         const u = (st as { user?: { name: string; role?: string; uid?: string } }).user;
         // Another tab of the same person is not a new arrival.
         if (u && id !== ydoc.clientID && u.uid !== identity.uid) current.set(id, u.name);
-        const paste = (st as { paste?: { n: number; lines?: number; at: number } }).paste;
-        if (paste && id !== ydoc.clientID && u?.uid !== identity.uid && (pasteSeen.current.get(id) ?? 0) < paste.at) {
-          pasteSeen.current.set(id, paste.at);
-          if (u && peersSeen.current) {
-            const lines = paste.lines ?? 1;
-            setPastes((p) => [...p.slice(-49), { who: u.name, n: paste.n, lines, at: paste.at }]);
-            showNotice(`${u.name} pasted ${lines} line${lines === 1 ? "" : "s"} (${paste.n} characters) into the editor.`);
-          }
-        }
       });
       const prev = peersSeen.current;
       if (prev) {
@@ -220,7 +211,27 @@ export function RoomWorkspace({ roomId, identity: idProp, isOwner, canControl, d
     };
   }, [isOwner, provider, ydoc, identity.uid]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  // Candidates announce large pastes to the interviewer (ephemeral, never stored).
+  // The interviewer reads pastes from the shared event log, so the count survives reloads and a late join. Only new ones raise a notice.
+  useEffect(() => {
+    if (!isOwner) return;
+    const read = () => {
+      const list: { who: string; n: number; lines: number; at: number }[] = [];
+      for (const e of events.toArray()) {
+        if (e.type === "paste") list.push({ who: String(e.by ?? "Candidate"), n: Number(e.n) || 0, lines: Number(e.lines) || 1, at: Number(e.t) || 0 });
+      }
+      setPastes(list.slice(-100));
+      if (pastesKnown.current !== null && list.length > pastesKnown.current) {
+        const p = list[list.length - 1];
+        showNotice(`${p.who} pasted ${p.lines} line${p.lines === 1 ? "" : "s"} (${p.n} characters) into the editor.`);
+      }
+      pastesKnown.current = list.length;
+    };
+    read();
+    events.observe(read);
+    return () => events.unobserve(read);
+  }, [isOwner, events]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Candidates record large outside pastes in the event log (the interviewer sees them live; they also appear in the replay).
   useEffect(() => {
     if (!editor || !provider || isOwner) return;
     // Code the candidate copied or cut INSIDE the editor and pastes back (moving a block around) is not outside help.
@@ -238,7 +249,7 @@ export function RoomWorkspace({ roomId, identity: idProp, isOwner, canControl, d
     const d = editor.onDidPaste((ev) => {
       const text = editor.getModel()?.getValueInRange(ev.range) ?? "";
       if (text.length >= 40 && norm(text) !== inside) {
-        provider.awareness.setLocalStateField("paste", { n: text.length, lines: text.split("\n").length, at: Date.now() });
+        events.push([{ t: Date.now(), type: "paste", by: identity.name, n: text.length, lines: text.split("\n").length }]);
       }
     });
     return () => {
@@ -246,7 +257,7 @@ export function RoomWorkspace({ roomId, identity: idProp, isOwner, canControl, d
       dom?.removeEventListener("copy", remember, true);
       dom?.removeEventListener("cut", remember, true);
     };
-  }, [editor, provider, isOwner]);
+  }, [editor, provider, isOwner, events, identity.name]);
 
   const endInterview = async () => {
     const sb = getSupabase();
@@ -597,7 +608,7 @@ export function RoomWorkspace({ roomId, identity: idProp, isOwner, canControl, d
 
   return (
     <div className="flex h-screen flex-col bg-bg">
-      <header className="flex min-h-14 shrink-0 flex-wrap items-center justify-between gap-x-3 gap-y-2 border-b border-line bg-surface/80 px-3 py-2 backdrop-blur sm:px-4">
+      <header className="relative z-30 flex min-h-14 shrink-0 flex-wrap items-center justify-between gap-x-3 gap-y-2 border-b border-line bg-surface/80 px-3 py-2 backdrop-blur sm:px-4">
         <div className="flex items-center gap-3 sm:gap-5">
           <Link href="/" aria-label="Home">
             <Logo size={24} />

@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { Captions, Headphones, Mic, MicOff, PhoneOff } from "lucide-react";
 import type { Awareness } from "y-protocols/awareness";
 import { createRecognizer, sttSupported, type Recognizer } from "@/lib/speech";
@@ -86,7 +87,25 @@ export function VoiceControls({
   useEffect(() => {
     if (call.callers.length === 0) setDismissedCall(false);
   }, [call.callers.length]);
-  const showInvite = !call.inCall && call.callers.length > 0 && !dismissedCall && !disabled;
+  // Who turned the call on decides how loud we are. The interviewer starting it asks the candidate to join (big banner with a Join
+  // button). A candidate starting it is only a small passing note for the interviewer, who can use the Voice button when ready.
+  const interviewerCalling = call.callers.find((c) => c.role === "interviewer");
+  const showInvite = role === "candidate" && !call.inCall && !!interviewerCalling && !dismissedCall && !disabled;
+  const [toast, setToast] = useState<string | null>(null);
+  const seenCallers = useRef<Set<number> | null>(null);
+  useEffect(() => {
+    const now = new Set(call.callers.map((c) => c.id));
+    const known = seenCallers.current;
+    seenCallers.current = now;
+    if (known === null) return; // people already in the call when the page opened are not announced
+    const fresh = call.callers.filter((c) => !known.has(c.id) && !(role === "candidate" && c.role === "interviewer"));
+    if (fresh.length === 0 || call.inCall) return;
+    setToast(`${fresh[0].name} turned on the voice call`);
+    const t = setTimeout(() => setToast(null), 5000);
+    return () => clearTimeout(t);
+  }, [call.callers, call.inCall, role]);
+  const [mounted, setMounted] = useState(false);
+  useEffect(() => setMounted(true), []);
 
   const btn = "inline-flex h-9 items-center gap-1.5 rounded-lg border border-line bg-surface px-2.5 text-xs font-medium text-slate-200 transition hover:border-brand/50 disabled:opacity-50";
   const err = call.error || capErr;
@@ -115,21 +134,35 @@ export function VoiceControls({
           <span className="hidden lg:inline">Captions</span>
         </button>
       )}
-      {showInvite && (
-        <div role="alert" data-testid="call-invite" className="fixed left-1/2 top-16 z-50 flex w-[min(94vw,26rem)] -translate-x-1/2 items-center gap-3 rounded-xl border border-accent/40 bg-surface/95 px-3 py-2.5 text-sm text-slate-100 shadow-2xl backdrop-blur">
-          <Mic size={16} className="shrink-0 text-accent" />
-          <span className="min-w-0 flex-1">
-            <b className="font-semibold">{call.callers[0].name}</b> turned on the voice call.
-            <span className="block text-xs text-muted">Join to talk. Your microphone only turns on when you press Join.</span>
-          </span>
-          <button type="button" onClick={() => void call.join()} className="shrink-0 rounded-lg bg-accent px-3 py-1.5 text-xs font-semibold text-bg">
-            Join
-          </button>
-          <button type="button" onClick={() => setDismissedCall(true)} aria-label="Dismiss" className="shrink-0 rounded-md px-1.5 text-muted hover:text-slate-200">
-            ✕
-          </button>
-        </div>
-      )}
+      {mounted &&
+        createPortal(
+          <>
+            {showInvite && interviewerCalling && (
+              <div role="alert" data-testid="call-invite" className="fixed inset-x-0 top-[4.5rem] z-[60] mx-auto flex w-[min(92vw,30rem)] items-center gap-3 rounded-xl border border-brand/40 bg-surface px-4 py-3 shadow-2xl shadow-black/50">
+                <span className="grid h-9 w-9 shrink-0 place-items-center rounded-full bg-brand/15 text-brand-soft">
+                  <Mic size={16} />
+                </span>
+                <span className="min-w-0 flex-1 text-sm text-slate-100">
+                  <b className="font-semibold">{interviewerCalling.name}</b> turned on the voice call.
+                  <span className="mt-0.5 block text-xs text-muted">Press Join to talk. Your microphone stays off until you do.</span>
+                </span>
+                <button type="button" onClick={() => void call.join()} className="btn-primary !px-4 !py-1.5 text-xs">
+                  Join
+                </button>
+                <button type="button" onClick={() => setDismissedCall(true)} aria-label="Dismiss" className="shrink-0 rounded-md px-1.5 text-muted hover:text-slate-200">
+                  ✕
+                </button>
+              </div>
+            )}
+            {toast && !showInvite && (
+              <div role="status" data-testid="call-toast" className="fixed inset-x-0 top-[4.5rem] z-[60] mx-auto w-fit max-w-[92vw] rounded-full border border-line bg-surface px-4 py-1.5 text-xs text-slate-200 shadow-xl shadow-black/40">
+                <Mic size={12} className="mr-1.5 inline text-accent" />
+                {toast}
+              </div>
+            )}
+          </>,
+          document.body
+        )}
       {call.peers.map((p) => (
         <RemoteAudio key={p.id} stream={p.stream} />
       ))}
