@@ -228,6 +228,35 @@ test("transcript reaches the AI prompt but never the public report", async () =>
   assert.equal(JSON.stringify(r).includes("hash map"), false);
 });
 
+test("llm: groq JSON-mode failure (400 failed_generation) is retried without JSON mode on the same model", async () => {
+  const { askJson } = await import("../src/server/llm.ts");
+  const calls = [];
+  const doFetch = async (url, init) => {
+    const body = JSON.parse(init.body);
+    calls.push({ model: body.model, json: !!body.response_format, effort: body.reasoning_effort, max: body.max_tokens });
+    if (body.response_format) return new Response(JSON.stringify({ error: { message: "Failed to generate JSON. Please adjust your prompt. See 'failed_generation' for more details." } }), { status: 400 });
+    return new Response(JSON.stringify({ choices: [{ message: { content: '{"ok":true}' } }] }), { status: 200 });
+  };
+  const out = await askJson("s", "u", { GROQ_API_KEY: "q", GROQ_BASE_URL: "https://groq.test/v1" }, doFetch, { maxTokens: 8192 });
+  assert.equal(out, '{"ok":true}');
+  assert.deepEqual(calls.map((c) => [c.model, c.json]), [["openai/gpt-oss-120b", true], ["openai/gpt-oss-120b", false]]);
+  assert.equal(calls[0].effort, "low");
+  assert.equal(calls[0].max, 8192);
+});
+
+test("llm: groq 429 on the big model falls to the smaller model before giving up on groq", async () => {
+  const { askJson } = await import("../src/server/llm.ts");
+  const models = [];
+  const doFetch = async (url, init) => {
+    const body = JSON.parse(init.body);
+    models.push(body.model);
+    if (body.model === "openai/gpt-oss-120b") return new Response(JSON.stringify({ error: { message: "rate limit" } }), { status: 429 });
+    return new Response(JSON.stringify({ choices: [{ message: { content: '{"ok":1}' } }] }), { status: 200 });
+  };
+  assert.equal(await askJson("s", "u", { GROQ_API_KEY: "q", GROQ_BASE_URL: "https://groq.test/v1" }, doFetch, {}), '{"ok":1}');
+  assert.deepEqual(models, ["openai/gpt-oss-120b", "openai/gpt-oss-20b"]);
+});
+
 test("llm: falls through gemini 429 -> groq 429 -> openrouter, which gets no JSON mode", async () => {
   const seen = [];
   const fake = async (url, init) => {

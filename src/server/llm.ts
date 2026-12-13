@@ -123,27 +123,44 @@ export async function chatCompat(
     provider === "groq"
       ? { base: env.GROQ_BASE_URL || "https://api.groq.com/openai/v1", key: env.GROQ_API_KEY, model: env.GROQ_MODEL || "openai/gpt-oss-120b", json: true }
       : { base: env.OPENROUTER_BASE_URL || "https://openrouter.ai/api/v1", key: env.OPENROUTER_API_KEY, model: env.OPENROUTER_MODEL || "openai/gpt-oss-120b:free", json: false };
-  const res = await doFetch(`${cfg.base}/chat/completions`, {
-    method: "POST",
-    headers: { "content-type": "application/json", authorization: `Bearer ${cfg.key}`, ...(provider === "openrouter" ? { "x-title": "CodeRoom" } : {}) },
-    body: JSON.stringify({
-      model: cfg.model,
-      messages: [
-        { role: "system", content: system },
-        { role: "user", content: user },
-      ],
-      temperature: o.temperature ?? 0.4,
-      max_tokens: Math.min(o.maxTokens ?? 4000, 6000),
-      // Not every free OpenRouter model supports JSON mode; extractJson copes with fenced or chatty replies.
-      ...(cfg.json ? { response_format: { type: "json_object" } } : {}),
-    }),
-    signal: AbortSignal.timeout(o.timeoutMs ?? 45_000),
-  });
-  if (!res.ok) throw await failure(provider, res);
-  const body = (await res.json()) as { choices?: { message?: { content?: string } }[] };
-  const text = body.choices?.[0]?.message?.content;
-  if (!text) throw new LlmError(`${provider} returned no text`);
-  return text;
+  // Groq's gpt-oss models are reasoning models: hidden reasoning tokens share max_tokens, so a long JSON answer can be cut off and
+  // Groq's strict JSON mode then fails with 400 "failed_generation". So: keep reasoning short, give room, and when JSON mode fails
+  // retry the same model without it (extractJson copes with fences and chatter), then try the next model (limits are per model).
+  const models = provider === "groq" ? [...new Set([cfg.model, "openai/gpt-oss-20b"])] : [cfg.model];
+  const errors: LlmError[] = [];
+  for (const model of models) {
+    for (const json of cfg.json ? [true, false] : [false]) {
+      const res = await doFetch(`${cfg.base}/chat/completions`, {
+        method: "POST",
+        headers: { "content-type": "application/json", authorization: `Bearer ${cfg.key}`, ...(provider === "openrouter" ? { "x-title": "CodeRoom" } : {}) },
+        body: JSON.stringify({
+          model,
+          messages: [
+            { role: "system", content: system },
+            { role: "user", content: user },
+          ],
+          temperature: o.temperature ?? 0.4,
+          max_tokens: Math.min(o.maxTokens ?? 4000, 8192),
+          ...(provider === "groq" && /gpt-oss/.test(model) ? { reasoning_effort: "low" } : {}),
+          ...(json ? { response_format: { type: "json_object" } } : {}),
+        }),
+        signal: AbortSignal.timeout(o.timeoutMs ?? 45_000),
+      });
+      if (res.ok) {
+        const body = (await res.json()) as { choices?: { message?: { content?: string } }[] };
+        const text = body.choices?.[0]?.message?.content;
+        if (text) return text;
+        errors.push(new LlmError(`${provider} returned no text`));
+        break;
+      }
+      const err = await failure(provider, res);
+      errors.push(err);
+      if (json && res.status === 400) continue; // JSON mode refused: same model again without it
+      break; // 429 / 5xx / 404: this model is out, try the next one
+    }
+  }
+  const last = errors[errors.length - 1];
+  throw new LlmError([...new Set(errors.map((e) => e.message))].join(" | ").slice(0, 300), last?.status);
 }
 
 /** Returns the raw JSON text from the first provider that answers. Throws LlmError listing why each failed. */
