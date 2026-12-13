@@ -289,6 +289,12 @@ export function RoomWorkspace({ roomId, identity: idProp, isOwner, canControl, d
   );
   // The browser has one speech recogniser; while the AI interviewer is talking with the candidate it owns it.
   const aiTalking = !!ai?.on && !isOwner;
+  // While the AI interview runs nobody's captions listen: the interviewer's microphone would only pick up the AI's voice and the
+  // candidate's answers from the speakers and save them under the interviewer's name.
+  const aiRunning = !!ai?.on;
+  useEffect(() => {
+    if (aiRunning) setCaptionsOn(false);
+  }, [aiRunning]);
   const [dockKept, setDockKept] = useState(false);
   useEffect(() => {
     if (aiTalking) setDockKept(true);
@@ -617,7 +623,7 @@ export function RoomWorkspace({ roomId, identity: idProp, isOwner, canControl, d
             </>
           )}
           {!ended && (
-            <VoiceControls awareness={provider?.awareness ?? null} myId={ydoc.clientID} role={isOwner ? "interviewer" : "candidate"} name={identity.name} captionsOn={captionsOn && !aiTalking} onCaptions={(on) => setCaptionsOn(on && !aiTalking)} onSay={onSay} />
+            <VoiceControls awareness={provider?.awareness ?? null} myId={ydoc.clientID} role={isOwner ? "interviewer" : "candidate"} name={identity.name} captionsOn={captionsOn && !aiRunning} captionsLocked={aiRunning} onCaptions={(on) => setCaptionsOn(on && !aiRunning)} onSay={onSay} />
           )}
           {isOwner && (
             <button onClick={copyLink} className="btn-ghost !py-1.5 text-xs" aria-label="Copy invite link">
@@ -628,7 +634,7 @@ export function RoomWorkspace({ roomId, identity: idProp, isOwner, canControl, d
         </div>
       </header>
 
-      {(captionsOn || ai?.on) && !ended && <CaptionBar lines={says.slice(-2)} />}
+      {(captionsOn || ai?.on) && !ended && <CaptionBar lines={says.filter((l) => !(l.role === (isOwner ? "interviewer" : "candidate") && l.by === identity.name)).slice(-2)} />}
 
       {ask && !ended && (isOwner || ask.at !== dismissedAsk) && (
         <div role="status" className="flex flex-wrap items-center justify-center gap-x-3 gap-y-1 border-b border-brand/30 bg-brand/10 px-4 py-2 text-center text-sm text-slate-100">

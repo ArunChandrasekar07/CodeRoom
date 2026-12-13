@@ -33,6 +33,7 @@ export function VoiceControls({
   onCaptions,
   onSay,
   disabled,
+  captionsLocked,
 }: {
   awareness: Awareness | null;
   myId: number;
@@ -42,6 +43,8 @@ export function VoiceControls({
   onCaptions: (on: boolean) => void;
   onSay: (line: SayLine) => void;
   disabled?: boolean;
+  /** True while the AI interviewer runs: captions are paused for everyone so no microphone transcribes the AI or the candidate. */
+  captionsLocked?: boolean;
 }) {
   const call = useVoiceCall(awareness, myId);
   const [capErr, setCapErr] = useState<string | null>(null);
@@ -100,7 +103,7 @@ export function VoiceControls({
         </>
       )}
       {sttOk && (
-        <button type="button" onClick={() => { setCapErr(null); onCaptions(!captionsOn); }} disabled={disabled} className={`${btn} ${captionsOn ? "border-brand/60 text-brand-soft" : ""}`} aria-pressed={captionsOn} aria-label="Toggle live captions" title="Turn what you say into shared captions and a transcript">
+        <button type="button" onClick={() => { setCapErr(null); onCaptions(!captionsOn); }} disabled={disabled || captionsLocked} className={`${btn} ${captionsOn ? "border-brand/60 text-brand-soft" : ""}`} aria-pressed={captionsOn} aria-label="Toggle live captions" title={captionsLocked ? "Captions are paused while the AI interviewer is running" : "Turn what you say into shared captions and a transcript"}>
           <Captions size={14} />
           <span className="hidden lg:inline">Captions</span>
         </button>
