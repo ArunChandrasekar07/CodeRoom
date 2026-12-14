@@ -741,13 +741,13 @@ export function RoomWorkspace({ roomId, identity: idProp, isOwner, canControl, d
             <>
               <span aria-hidden className="hidden h-5 w-px bg-line sm:block" />
               <Link href="/dashboard" className="btn-ghost !py-1.5 text-xs" title="Back to your interview history" aria-label="Dashboard">
-                <LayoutDashboard size={14} /> <span className="hidden sm:inline">Dashboard</span>
+                <LayoutDashboard size={14} /> <span className="hidden min-[1440px]:inline">Dashboard</span>
               </Link>
               <Link href={`/replay/${roomId}`} className="btn-ghost !py-1.5 text-xs" title="Replay this session and generate a report" aria-label="Replay and report">
-                <Film size={14} /> <span className="hidden sm:inline">Replay &amp; report</span>
+                <Film size={14} /> <span className="hidden min-[1440px]:inline">Replay &amp; report</span>
               </Link>
               <button onClick={() => void endInterview()} disabled={ending || ended} className="btn-ghost !py-1.5 text-xs text-rose-300" title="Close the room for everyone" aria-label="End interview">
-                <Power size={14} /> <span className="hidden sm:inline">End interview</span>
+                <Power size={14} /> <span className="hidden min-[1440px]:inline">End interview</span>
               </button>
             </>
           )}
