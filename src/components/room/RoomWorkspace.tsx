@@ -646,13 +646,13 @@ export function RoomWorkspace({ roomId, identity: idProp, isOwner, canControl, d
             ))}
           </div>
           {isOwner && pastes.length > 0 && (
-            <div className="relative">
+            <div className="sm:relative">
               <button onClick={() => setPasteOpen((o) => !o)} className="btn-ghost !py-1.5 text-xs !border-amber-400/40 text-amber-300" aria-label={`${pastes.length} paste${pastes.length === 1 ? "" : "s"} from outside the editor`} aria-expanded={pasteOpen} title="Code pasted into the editor from outside it. Click for details.">
                 <ClipboardPaste size={14} /> <span>{pastes.length}</span>
                 <span className="hidden sm:inline">pasted</span>
               </button>
               {pasteOpen && (
-                <div role="dialog" aria-label="Paste log" className="absolute right-0 top-full z-40 mt-2 w-72 rounded-xl border border-line bg-surface p-3 text-xs shadow-2xl">
+                <div role="dialog" aria-label="Paste log" className="absolute inset-x-3 top-full z-40 mt-1 rounded-xl border border-line bg-surface p-3 text-xs shadow-2xl sm:inset-x-auto sm:right-0 sm:mt-2 sm:w-72">
                   <p className="mb-2 font-semibold text-slate-100">Pasted from outside the editor</p>
                   <ul className="max-h-56 space-y-1.5 overflow-y-auto">
                     {[...pastes].reverse().map((p, i) => (
