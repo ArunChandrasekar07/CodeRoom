@@ -90,7 +90,9 @@ const server = http.createServer(async (req, res) => {
       const token = (req.headers.authorization || "").match(/^Bearer\s+(\S{20,4096})$/)?.[1];
       if (!token) return send(res, 401, { error: "sign in as the interviewer to view this replay" }, cors);
       try {
-        if (!(await gate.isOwner(token, m[1]))) return send(res, 403, { error: "only the interviewer who created this interview can view its replay" }, cors);
+        const who = await gate.ownerState(token, m[1]);
+        if (who === "invalid") return send(res, 401, { error: "your login expired, sign in again" }, cors);
+        if (who !== "owner") return send(res, 403, { error: "only the interviewer who created this interview can view its replay" }, cors);
       } catch (err) {
         console.error("[sync] replay auth check failed:", err.message);
         return send(res, 503, { error: "could not verify access" }, cors);

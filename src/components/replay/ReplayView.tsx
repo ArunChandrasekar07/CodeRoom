@@ -139,10 +139,11 @@ export function ReplayView({ roomId }: { roomId: string }) {
   useEffect(() => {
     if (authEnabled && authLoading) return;
     let off = false;
+    setError(null); // a retry (for example after the login token refreshed) must not leave an old error on screen
     (async () => {
       try {
         const res = await fetch(`${SYNC_HTTP}/replay/${roomId}`, { cache: "no-store", headers: token ? { authorization: `Bearer ${token}` } : {} });
-        if (res.status === 401) throw new Error("Sign in as the interviewer to view this replay.");
+        if (res.status === 401) throw new Error("Your login expired or is missing. Refresh the page or sign in again as the interviewer.");
         if (res.status === 403) throw new Error("Only the interviewer who created this interview can view its replay.");
         if (res.status === 404) throw new Error("No recording exists for this room yet. Code something in it first.");
         if (!res.ok) throw new Error(`Could not load the recording (${res.status}).`);

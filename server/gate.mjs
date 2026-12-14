@@ -30,17 +30,26 @@ export function createGate({ url, key, fetchImpl = fetch, ttlMs = 20_000 }) {
       const r = await lookup(room);
       return !r.owner ? "missing" : r.ended ? "ended" : "open";
     },
-    /** true only if `token` belongs to the user who owns the room. */
-    async isOwner(token, room) {
+    /** "owner" | "other" | "invalid": whose token this is. "invalid" = expired or unknown login (not the same as someone else's room). */
+    async ownerState(token, room) {
       const { owner } = await lookup(room);
-      if (!owner) return false;
+      if (!owner) return "other";
       const res = await fetchImpl(`${base}/auth/v1/user`, {
         headers: { apikey: key, authorization: `Bearer ${token}` },
         signal: AbortSignal.timeout(8000),
       });
-      if (!res.ok) return false;
+      if (res.status === 401 || res.status === 403) return "invalid";
+      if (!res.ok) throw new Error(`supabase auth lookup ${res.status}`);
       const user = await res.json();
-      return user?.id === owner;
+      return user?.id === owner ? "owner" : "other";
+    },
+    /** true only if `token` belongs to the user who owns the room. */
+    async isOwner(token, room) {
+      try {
+        return (await this.ownerState(token, room)) === "owner";
+      } catch {
+        return false;
+      }
     },
   };
 }
