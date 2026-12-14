@@ -25,6 +25,7 @@ import { CaptionBar, VoiceControls, type SayLine } from "./VoiceControls";
 import { AiCandidateDock, AiOwnerPanel, parseAi, type AiState } from "./AiInterviewer";
 import { formatClock } from "@/lib/scorecard";
 import { ConsolePanel, TestsPanel } from "./ResultPanels";
+import { RoomFull } from "./RoomFull";
 
 setupMonaco();
 
@@ -83,6 +84,9 @@ export function RoomWorkspace({ roomId, identity: idProp, isOwner, canControl, d
 
   const [status, setStatus] = useState<Status>("connecting");
   const [peers, setPeers] = useState<Peer[]>([]);
+  // One interviewer + one candidate per room. A candidate claims the seat before anything else is shown.
+  const needsSeat = !isOwner && identity.role === "candidate";
+  const [seat, setSeat] = useState<"checking" | "seated" | "full">(needsSeat ? "checking" : "seated");
   const [language, setLanguage] = useState<LanguageId>("javascript");
   const [problemId, setProblemId] = useState<string | null>(null);
   const [lastRun, setLastRun] = useState<SharedRun | null>(null);
@@ -115,7 +119,9 @@ export function RoomWorkspace({ roomId, identity: idProp, isOwner, canControl, d
   useEffect(() => {
     const p = new WebsocketProvider(SYNC_URL, `coderoom-${roomId}`, ydoc, { connect: true });
     setProvider(p);
-    p.awareness.setLocalStateField("user", identity);
+    // Candidates stay invisible (no "user") until they hold the seat, so a turned-away second candidate never shows up for the interviewer.
+    if (needsSeat) p.awareness.setLocalStateField("seat", { uid: identity.uid, at: Date.now(), claimed: false });
+    else p.awareness.setLocalStateField("user", identity);
     const onStatus = ({ status: s }: { status: Status }) => setStatus(s);
     p.on("status", onStatus);
     const syncPeers = () => {
@@ -135,7 +141,53 @@ export function RoomWorkspace({ roomId, identity: idProp, isOwner, canControl, d
       p.destroy();
       setProvider(null);
     };
-  }, [roomId, ydoc, identity]);
+  }, [roomId, ydoc, identity]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Claim the candidate seat once presence has synced. A seated candidate is never displaced; a later one is turned away.
+  // Same person (same browser id) in another tab or after a refresh is fine. Two simultaneous joiners: the lower (time, id) wins.
+  useEffect(() => {
+    if (!provider || !needsSeat || seat !== "checking") return;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let decided = false;
+    const decide = () => {
+      if (decided) return;
+      decided = true;
+      const mine = (provider.awareness.getLocalState() as { seat?: { uid: string; at: number } } | null)?.seat;
+      let taken = false;
+      let lose = false;
+      provider.awareness.getStates().forEach((st, id) => {
+        if (id === ydoc.clientID) return;
+        const s = st as { user?: { role?: string; uid?: string }; seat?: { uid: string; at: number; claimed: boolean } };
+        if (s.user?.role === "candidate" && s.user.uid !== identity.uid) taken = true;
+        const o = s.seat;
+        if (o && o.uid !== identity.uid) {
+          if (o.claimed) taken = true;
+          else if (mine && (o.at < mine.at || (o.at === mine.at && o.uid < identity.uid))) lose = true;
+        }
+      });
+      if (taken || lose) {
+        provider.awareness.setLocalState(null);
+        provider.disconnect();
+        setSeat("full");
+        return;
+      }
+      provider.awareness.setLocalStateField("seat", { ...(mine ?? { uid: identity.uid, at: Date.now() }), claimed: true });
+      provider.awareness.setLocalStateField("user", identity);
+      setSeat("seated");
+    };
+    const settle = () => {
+      clearTimeout(timer);
+      timer = setTimeout(decide, 800); // awareness arrives right after the first sync
+    };
+    if (provider.synced) settle();
+    else provider.once("sync", settle);
+    const fallback = setTimeout(decide, 5000); // offline or slow server: do not hang the join screen
+    return () => {
+      clearTimeout(timer);
+      clearTimeout(fallback);
+      provider.off("sync", settle);
+    };
+  }, [provider, needsSeat, seat, ydoc, identity]);
 
   // Mirror shared metadata into React state.
   useEffect(() => {
@@ -605,6 +657,15 @@ export function RoomWorkspace({ roomId, identity: idProp, isOwner, canControl, d
     { id: "tests", label: "Tests" },
     ...(isOwner ? [{ id: "notes" as Tab, label: "Notes" }, { id: "copilot" as Tab, label: "AI" }] : []),
   ];
+
+  if (seat === "full") return <RoomFull />;
+  if (seat === "checking") {
+    return (
+      <div className="grid h-screen place-items-center text-sm text-muted">
+        <span className="animate-pulse font-mono">Joining room…</span>
+      </div>
+    );
+  }
 
   return (
     <div className="flex h-screen flex-col bg-bg">
