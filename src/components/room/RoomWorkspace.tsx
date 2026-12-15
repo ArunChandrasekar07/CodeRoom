@@ -86,6 +86,7 @@ export function RoomWorkspace({ roomId, identity: idProp, isOwner, canControl, d
   const [peers, setPeers] = useState<Peer[]>([]);
   // One interviewer + one candidate per room. A candidate claims the seat before anything else is shown.
   const needsSeat = !isOwner && identity.role === "candidate";
+  const [inCall, setInCall] = useState(false);
   const [seat, setSeat] = useState<"checking" | "seated" | "full">(needsSeat ? "checking" : "seated");
   const [language, setLanguage] = useState<LanguageId>("javascript");
   const [problemId, setProblemId] = useState<string | null>(null);
@@ -651,6 +652,8 @@ export function RoomWorkspace({ roomId, identity: idProp, isOwner, canControl, d
     } catch {}
   };
 
+  // Paste chip + live call fill the header on laptop screens: only then does the longest button drop its label (icon + tooltip).
+  const crowded = isOwner && pastes.length > 0 && inCall;
   const tabs: { id: Tab; label: string }[] = [
     { id: "problem", label: "Problem" },
     { id: "console", label: "Console" },
@@ -678,7 +681,7 @@ export function RoomWorkspace({ roomId, identity: idProp, isOwner, canControl, d
             <Lock size={11} /> {roomId}
           </span>
         </div>
-        <div className="flex flex-wrap items-center gap-2 sm:gap-3">
+        <div className={`flex flex-wrap items-center gap-2 ${crowded ? "sm:gap-2 min-[1320px]:gap-3" : "sm:gap-3"}`}>
           <div className="hidden items-center gap-1.5 text-xs sm:flex" role="status">
             {status === "connected" ? (
               <>
@@ -735,7 +738,7 @@ export function RoomWorkspace({ roomId, identity: idProp, isOwner, canControl, d
             </button>
           )}
           {!ended && (
-            <VoiceControls awareness={provider?.awareness ?? null} myId={ydoc.clientID} role={isOwner ? "interviewer" : "candidate"} name={identity.name} captionsOn={captionsOn && !aiRunning} captionsLocked={aiRunning} onCaptions={(on) => setCaptionsOn(on && !aiRunning)} onSay={onSay} />
+            <VoiceControls awareness={provider?.awareness ?? null} myId={ydoc.clientID} role={isOwner ? "interviewer" : "candidate"} name={identity.name} captionsOn={captionsOn && !aiRunning} captionsLocked={aiRunning} onInCall={setInCall} crowded={crowded} onCaptions={(on) => setCaptionsOn(on && !aiRunning)} onSay={onSay} />
           )}
           {isOwner && (
             <>
@@ -744,7 +747,7 @@ export function RoomWorkspace({ roomId, identity: idProp, isOwner, canControl, d
                 <LayoutDashboard size={14} /> <span className="hidden sm:inline">Dashboard</span>
               </Link>
               <Link href={`/replay/${roomId}`} className="btn-ghost !py-1.5 text-xs" title="Replay this session and generate a report" aria-label="Replay and report">
-                <Film size={14} /> <span className="hidden sm:inline">Replay &amp; report</span>
+                <Film size={14} /> <span className={crowded ? "hidden min-[1440px]:inline" : "hidden sm:inline"}>Replay &amp; report</span>
               </Link>
               <button onClick={() => void endInterview()} disabled={ending || ended} className="btn-ghost !py-1.5 text-xs text-rose-300" title="Close the room for everyone" aria-label="End interview">
                 <Power size={14} /> <span className="hidden sm:inline">End interview</span>

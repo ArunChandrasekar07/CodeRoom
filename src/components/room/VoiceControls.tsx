@@ -35,6 +35,8 @@ export function VoiceControls({
   onSay,
   disabled,
   captionsLocked,
+  onInCall,
+  crowded,
 }: {
   awareness: Awareness | null;
   myId: number;
@@ -46,8 +48,15 @@ export function VoiceControls({
   disabled?: boolean;
   /** True while the AI interviewer runs: captions are paused for everyone so no microphone transcribes the AI or the candidate. */
   captionsLocked?: boolean;
+  /** Tells the room header when this person is in the call (the header gets crowded with the paste chip). */
+  onInCall?: (inCall: boolean) => void;
+  /** Header is crowded (paste chip + live call): on narrow laptops the call-state button keeps only its icon. */
+  crowded?: boolean;
 }) {
   const call = useVoiceCall(awareness, myId);
+  const inCallCb = useRef(onInCall);
+  inCallCb.current = onInCall;
+  useEffect(() => inCallCb.current?.(call.inCall), [call.inCall]);
   const [capErr, setCapErr] = useState<string | null>(null);
   // Offer to join when someone else starts the call; dismissed until the call empties and someone starts a new one.
   const [dismissedCall, setDismissedCall] = useState(false);
@@ -121,7 +130,7 @@ export function VoiceControls({
         <>
           <button type="button" onClick={call.toggleMute} className={`${btn} ${call.muted ? "border-red-400/50 text-red-300" : "border-accent/50 text-accent"}`} aria-label={call.muted ? "Unmute" : "Mute"} aria-pressed={call.muted}>
             {call.muted ? <MicOff size={14} /> : <Mic size={14} />}
-            <span className="hidden lg:inline">{call.muted ? "Muted" : call.peers.length ? "Live" : "Waiting…"}</span>
+            <span className={crowded ? "hidden min-[1320px]:inline" : "hidden lg:inline"}>{call.muted ? "Muted" : call.peers.length ? "Live" : "Waiting…"}</span>
           </button>
           <button type="button" onClick={call.leave} className={btn} aria-label="Leave voice call" title="Leave the call">
             <PhoneOff size={14} />
