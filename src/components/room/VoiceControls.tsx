@@ -102,17 +102,27 @@ export function VoiceControls({
   const showInvite = role === "candidate" && !call.inCall && !!interviewerCalling && !dismissedCall && !disabled;
   const [toast, setToast] = useState<string | null>(null);
   const seenCallers = useRef<Set<number> | null>(null);
+  // The note and its 5 s timer live outside the effect: the effect re-runs on every roster change, and its cleanup used to
+  // cancel the timer, so a caller who left right after joining left the note stuck on screen.
+  const toastFor = useRef<{ id: number; timer: ReturnType<typeof setTimeout> } | null>(null);
+  const clearToast = () => {
+    if (toastFor.current) clearTimeout(toastFor.current.timer);
+    toastFor.current = null;
+    setToast(null);
+  };
   useEffect(() => {
     const now = new Set(call.callers.map((c) => c.id));
     const known = seenCallers.current;
     seenCallers.current = now;
+    if (toastFor.current && !now.has(toastFor.current.id)) clearToast(); // they already left: nothing to announce any more
     if (known === null) return; // people already in the call when the page opened are not announced
     const fresh = call.callers.filter((c) => !known.has(c.id) && !(role === "candidate" && c.role === "interviewer"));
     if (fresh.length === 0 || call.inCall) return;
+    if (toastFor.current) clearTimeout(toastFor.current.timer);
     setToast(`${fresh[0].name} turned on the voice call`);
-    const t = setTimeout(() => setToast(null), 5000);
-    return () => clearTimeout(t);
-  }, [call.callers, call.inCall, role]);
+    toastFor.current = { id: fresh[0].id, timer: setTimeout(clearToast, 5000) };
+  }, [call.callers, call.inCall, role]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => () => { if (toastFor.current) clearTimeout(toastFor.current.timer); }, []);
   const [mounted, setMounted] = useState(false);
   useEffect(() => setMounted(true), []);
 
